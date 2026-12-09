@@ -8,136 +8,66 @@ Reads COINGECKO_API_KEY from the environment or from .env in the repo root.
 
 from __future__ import annotations
 
-import os
-import re
+import asyncio
 import sys
 from pathlib import Path
 
 import httpx
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "backend"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
-from app.core.exit_model import Pool, anchored_pool, loss_pct, optimal_split  # noqa: E402
+from app.clients.coingecko import CoinGeckoClient  # noqa: E402
+from app.config import coingecko_api_key  # noqa: E402
+from app.core.exit_model import loss_pct, optimal_split  # noqa: E402
+from app.core.pools import USDC  # noqa: E402
+from app.services.liquidity import load_exit_pools  # noqa: E402
 
-CG_BASE = "https://pro-api.coingecko.com/api/v3/onchain/networks/solana"
 JUP_QUOTE = "https://lite-api.jup.ag/swap/v1/quote"
-
-SOL = "So11111111111111111111111111111111111111112"
-USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
-USDT = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"
-QUOTE_MINTS = {SOL, USDC, USDT}
 USDC_DECIMALS = 6
 
-# Default swap fees when CoinGecko does not report pool_fee_percentage.
-# A fee written in the pool name (e.g. "WIF / SOL 1%") takes precedence.
-DEFAULT_FEES = {
-    "raydium": 0.0025,  # Raydium AMM v4
-    "raydium-clmm": 0.0025,
-    "orca": 0.003,
-    "meteora": 0.0025,
-    "pumpswap": 0.0025,
-}
-FALLBACK_FEE = 0.003
-# Only DEXes known to be constant-product get the exact formula; anything else
-# (CLMM, DLMM, unknown) is treated as an approximation with lower confidence.
-CONSTANT_PRODUCT_DEXES = {"raydium", "pumpswap"}
-# Bonding curves (pre-migration launchpads) are not pools the model can price.
-EXCLUDED_DEXES = {"pump-fun"}
 
-
-def load_api_key() -> str:
-    key = os.environ.get("COINGECKO_API_KEY")
-    env_file = ROOT / ".env"
-    if not key and env_file.exists():
-        for line in env_file.read_text().splitlines():
-            if line.startswith("COINGECKO_API_KEY="):
-                key = line.split("=", 1)[1].strip()
-    if not key:
-        sys.exit("COINGECKO_API_KEY is not set (env or .env)")
-    return key
-
-
-def pool_fee(attrs: dict, dex: str) -> tuple[float, str]:
-    if attrs.get("pool_fee_percentage") is not None:
-        return float(attrs["pool_fee_percentage"]) / 100, "coingecko"
-    m = re.search(r"(\d+(?:\.\d+)?)%", attrs.get("name", ""))
-    if m:
-        return float(m.group(1)) / 100, "pool name"
-    if dex in DEFAULT_FEES:
-        return DEFAULT_FEES[dex], "dex default"
-    return FALLBACK_FEE, "fallback"
-
-
-def main() -> None:
+async def main() -> None:
     if len(sys.argv) < 2:
         sys.exit(__doc__)
     mint = sys.argv[1]
     sizes = [float(s) for s in sys.argv[2:]] or [100, 1_000, 10_000, 50_000]
-    calls = 0
 
-    with httpx.Client(timeout=20, headers={"x-cg-pro-api-key": load_api_key()}) as cg:
-        token = cg.get(f"{CG_BASE}/tokens/{mint}").raise_for_status().json()["data"]["attributes"]
-        calls += 1
-        price = float(token["price_usd"])
-        decimals = int(token["decimals"])
+    async with CoinGeckoClient(coingecko_api_key()) as cg:
+        token = await cg.token(mint)
+        market = float(token["price_usd"]) if token.get("price_usd") else None
+        built = await load_exit_pools(cg, mint, market)
+        calls = cg.calls
+    if not built:
+        sys.exit("No SOL/USDC/USDT pools found for this token")
 
-        listing = cg.get(f"{CG_BASE}/tokens/{mint}/pools").raise_for_status().json()["data"]
-        calls += 1
-
-        def other_side(p: dict) -> str | None:
-            base = p["relationships"]["base_token"]["data"]["id"].removeprefix("solana_")
-            quote = p["relationships"]["quote_token"]["data"]["id"].removeprefix("solana_")
-            if base == mint and quote in QUOTE_MINTS:
-                return quote
-            if quote == mint and base in QUOTE_MINTS:
-                return base
-            return None
-
-        candidates = [p["attributes"]["address"] for p in listing if other_side(p)][:30]
-        if not candidates:
-            sys.exit("No SOL/USDC/USDT pools found for this token")
-
-        detail = cg.get(
-            f"{CG_BASE}/pools/multi/{','.join(candidates)}",
-            params={"include": "dex", "include_composition": "true"},
-        ).raise_for_status().json()["data"]
-        calls += 1
-
-    pools: list[Pool] = []
+    if market is None:
+        print("\nWARNING: CoinGecko has no market price for this token (no recent trades);"
+              " using the liquidity-weighted pool price. Low confidence.")
+    # Re-centred pools all sit at the reference price.
+    price, decimals = built[0].spot_price_usd, int(token["decimals"])
+    pools = [b.pool for b in built]
     print(f"\n{token['symbol']}  price ${price:.6g}  decimals {decimals}  CoinGecko calls: {calls}\n")
-    print(f"{'pool':46} {'dex':14} {'liq $':>12} {'fee':>6} {'fee src':12} model")
-    for p in detail:
-        a = p["attributes"]
-        dex = p["relationships"]["dex"]["data"]["id"]
-        base_is_token = p["relationships"]["base_token"]["data"]["id"] == f"solana_{mint}"
-        if a.get("base_token_balance") is None or dex in EXCLUDED_DEXES:
-            continue
-        tok_bal = float(a["base_token_balance"] if base_is_token else a["quote_token_balance"])
-        q_bal = float(a["quote_token_balance"] if base_is_token else a["base_token_balance"])
-        q_price = float(a["quote_token_price_usd"] if base_is_token else a["base_token_price_usd"])
-        tok_in_quote = float(
-            a["base_token_price_quote_token"] if base_is_token else a["quote_token_price_base_token"]
-        )
-        fee, fee_src = pool_fee(a, dex)
-        pool = anchored_pool(
-            a["address"], dex, tok_bal, q_bal, tok_in_quote, q_price, fee, dex not in CONSTANT_PRODUCT_DEXES
-        )
-        pools.append(pool)
-        print(
-            f"{a['address']:46} {dex:14} {pool.liquidity_usd:12,.0f} {fee*100:5.2f}% {fee_src:12} "
-            f"{'CLMM~approx' if pool.concentrated else 'constant-product'}"
-        )
+    print(f"{'pool':46} {'dex':16} {'liq $':>12} {'fee':>6} {'fee src':12} {'drift':>7} model")
+    for b in built:
+        p = b.pool
+        model = "CLMM~approx" if p.concentrated else "constant-product"
+        if b.two_hop:
+            model += " (two-hop)"
+        print(f"{p.address:46} {p.dex:16} {p.liquidity_usd:12,.0f} {p.fee*100:5.2f}% {b.fee_source:12} {b.price_drift*100:6.1f}% {model}")
 
     print(f"\n{'sell $':>10} {'model $':>12} {'model loss':>11} {'jupiter $':>12} {'jup loss':>9} {'diff':>8}")
-    with httpx.Client(timeout=20) as jup:
+    async with httpx.AsyncClient(timeout=20) as jup:
         for usd in sizes:
             amount = usd / price
             model = optimal_split(pools, amount).output_usd
-            raw_amount = int(amount * 10**decimals)
-            r = jup.get(
+            r = await jup.get(
                 JUP_QUOTE,
-                params={"inputMint": mint, "outputMint": USDC, "amount": raw_amount, "slippageBps": 50},
+                params={
+                    "inputMint": mint,
+                    "outputMint": USDC,
+                    "amount": int(amount * 10**decimals),
+                    "slippageBps": 50,
+                },
             )
             if r.status_code != 200:
                 print(f"{usd:10,.0f} {model:12,.2f} {loss_pct(amount, price, model):10.2f}%   jupiter error {r.status_code}")
@@ -152,4 +82,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())

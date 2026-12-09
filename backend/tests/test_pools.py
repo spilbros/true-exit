@@ -1,0 +1,116 @@
+import math
+
+import pytest
+
+from app.core.exit_model import Pool
+from app.core.pools import (
+    SOL,
+    USDC,
+    BuiltPool,
+    build_pools,
+    exit_pool_addresses,
+    exit_side,
+    liquidity_weighted_median_price,
+    pool_fee,
+    reconcile_prices,
+)
+
+MINT = "TokenMint1111111111111111111111111111111111"
+PUMP = "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn"
+MEME = "SomeOtherMeme111111111111111111111111111111"
+
+
+def pool_json(base: str, quote: str, dex: str = "raydium", **attrs) -> dict:
+    """Minimal pool object shaped like CoinGecko /pools/multi responses."""
+    return {
+        "attributes": {"address": attrs.pop("address", f"{base[:4]}-{quote[:4]}-{dex}"), "name": "X / Y", **attrs},
+        "relationships": {
+            "base_token": {"data": {"id": f"solana_{base}"}},
+            "quote_token": {"data": {"id": f"solana_{quote}"}},
+            "dex": {"data": {"id": dex}},
+        },
+    }
+
+
+def built(token: float, quote: float, quote_usd: float = 1.0, concentrated: bool = False, addr: str = "p") -> BuiltPool:
+    return BuiltPool(Pool(addr, "raydium", token, quote, quote_usd, 0.0025, concentrated), "dex default", USDC)
+
+
+def test_exit_side_accepts_quote_and_intermediate_tokens_on_either_side():
+    assert exit_side(pool_json(MINT, SOL), MINT) == SOL
+    assert exit_side(pool_json(USDC, MINT), MINT) == USDC
+    assert exit_side(pool_json(MINT, PUMP), MINT) == PUMP
+    assert exit_side(pool_json(MEME, MINT), MINT) is None  # meme/meme pair is not an exit
+
+
+def test_exit_pool_addresses_filters_and_limits():
+    listing = [pool_json(MINT, SOL, address="a"), pool_json(MEME, MINT, address="b"), pool_json(MINT, USDC, address="c")]
+    assert exit_pool_addresses(listing, MINT) == ["a", "c"]
+    assert exit_pool_addresses(listing, MINT, limit=1) == ["a"]
+
+
+@pytest.mark.parametrize(
+    ("attrs", "dex", "expected"),
+    [
+        ({"pool_fee_percentage": "0.3", "name": "A / B 1%"}, "orca", (0.003, "coingecko")),
+        ({"pool_fee_percentage": None, "name": "A / B 1%"}, "orca", (0.01, "pool name")),
+        ({"pool_fee_percentage": None, "name": "A / B"}, "orca", (0.003, "dex default")),
+        ({"pool_fee_percentage": None, "name": "A / B"}, "unknown-dex", (0.003, "fallback")),
+    ],
+)
+def test_pool_fee_precedence(attrs, dex, expected):
+    fee, src = pool_fee(attrs, dex)
+    assert fee == pytest.approx(expected[0]) and src == expected[1]
+
+
+def test_build_pools_orients_token_side_and_classifies_dex():
+    detail = [
+        # token is quote here: balances and prices must be swapped
+        pool_json(SOL, MINT, "raydium", base_token_balance="10", quote_token_balance="1000000",
+                  base_token_price_usd="150", quote_token_price_usd="0.0015",
+                  base_token_price_quote_token="100000", quote_token_price_base_token="0.00001"),
+        pool_json(MINT, USDC, "orca", base_token_balance="5", quote_token_balance="5000",
+                  base_token_price_usd="0.0015", quote_token_price_usd="1",
+                  base_token_price_quote_token="0.0015", quote_token_price_base_token="666"),
+        pool_json(MINT, SOL, "pump-fun", base_token_balance="1", quote_token_balance="1",
+                  base_token_price_usd="1", quote_token_price_usd="1",
+                  base_token_price_quote_token="1", quote_token_price_base_token="1"),
+        pool_json(MINT, SOL, "raydium", base_token_balance=None, quote_token_balance=None),
+    ]
+    out = build_pools(detail, MINT)
+    assert len(out) == 2  # bonding curve and pool without balances skipped
+    cp, clmm = out
+    assert cp.via == SOL and not cp.pool.concentrated
+    assert cp.pool.token_reserve == pytest.approx(1_000_000) and cp.pool.quote_price_usd == 150
+    assert cp.spot_price_usd == pytest.approx(0.0015)
+    assert clmm.pool.concentrated and clmm.spot_price_usd == pytest.approx(0.0015)
+
+
+def test_reconcile_drops_dead_pools_and_recentres_live_ones():
+    live = built(1_000_000, 110_000, addr="live")  # 0.11, 10% above market
+    dead = built(1_000, 100_000, concentrated=True, addr="dead")  # 100, 1000x above market
+    out = reconcile_prices([live, dead], market_price_usd=0.10)
+    assert [b.pool.address for b in out] == ["live"]
+    r = out[0]
+    assert r.spot_price_usd == pytest.approx(0.10)
+    assert r.price_drift == pytest.approx(0.10)
+    assert r.pool.token_reserve * r.pool.quote_reserve == pytest.approx(1_000_000 * 110_000)  # depth kept
+
+
+def test_reconcile_recentres_concentrated_pool_keeping_value():
+    p = built(500_000, 55_000, concentrated=True)
+    (r,) = reconcile_prices([p], market_price_usd=0.10)
+    assert r.spot_price_usd == pytest.approx(0.10)
+    assert r.pool.quote_reserve * 2 == pytest.approx(110_000)
+
+
+def test_reconcile_without_market_price_uses_liquidity_weighted_median():
+    big = built(1_000_000, 100_000, addr="big")  # 0.10, most liquidity
+    small = built(10_000, 1_200, addr="small")  # 0.12
+    assert liquidity_weighted_median_price([big, small]) == pytest.approx(0.10)
+    out = reconcile_prices([big, small], market_price_usd=None)
+    assert all(math.isclose(b.spot_price_usd, 0.10, rel_tol=1e-9) for b in out)
+
+
+def test_reconcile_with_no_usable_pools_returns_empty():
+    assert reconcile_prices([built(0, 0)], market_price_usd=None) == []
