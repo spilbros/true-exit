@@ -1,0 +1,33 @@
+# Secrets
+.env
+.env.*
+!.env.example
+.mcp.json
+.claude/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Node
+node_modules/
+dist/
+
+# Local data / cache
+*.sqlite
+*.sqlite3
+*.db
+data/
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
+
+# Local AI assistant notes
+CLAUDE.md

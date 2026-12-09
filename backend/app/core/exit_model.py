@@ -1,0 +1,143 @@
+"""Exit model: how many USD a seller actually receives for a given token amount.
+
+Pure functions, no I/O. Each pool is modelled as a constant-product (x*y=k) pool
+built from its current token balances. A sell order is split across pools the way
+an optimal router would: every pool that receives flow ends at the same marginal
+price, which maximises total output for constant-product curves.
+
+For concentrated-liquidity pools (CLMM / DLMM) the constant-product curve built
+from raw balances is only an approximation; callers flag those results with lower
+confidence.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Pool:
+    address: str
+    dex: str
+    token_reserve: float  # balance of the token being sold, in token units
+    quote_reserve: float  # balance of the other side, in quote-token units
+    quote_price_usd: float  # USD price of one quote token
+    fee: float  # swap fee as a fraction, e.g. 0.0025
+    concentrated: bool = False  # CLMM / DLMM: constant-product is an approximation
+
+    @property
+    def liquidity_usd(self) -> float:
+        return self.quote_reserve * self.quote_price_usd * 2
+
+
+def anchored_pool(
+    address: str,
+    dex: str,
+    token_balance: float,
+    quote_balance: float,
+    token_price_in_quote: float,
+    quote_price_usd: float,
+    fee: float,
+    concentrated: bool,
+) -> Pool:
+    """Build a Pool whose curve passes through the pool's reported spot price.
+
+    Constant-product: keep the pool depth k = x*y from the balances and re-centre
+    the reserves on the reported price. When balances and price agree this equals
+    using the balances directly; when the two snapshots drift apart (seen on live
+    data, a few percent) it stops the model from inventing a better-than-market
+    price for small sells.
+
+    Concentrated liquidity: the balance ratio says nothing about the price (a pool
+    whose price left its range holds only one token), so we build a virtual
+    constant-product pool with the same total value, split 50/50 at the price.
+    """
+    if token_balance <= 0 or quote_balance <= 0 or token_price_in_quote <= 0:
+        return Pool(address, dex, 0.0, 0.0, quote_price_usd, fee, concentrated)
+    if not concentrated:
+        k = token_balance * quote_balance
+        return Pool(
+            address,
+            dex,
+            token_reserve=math.sqrt(k / token_price_in_quote),
+            quote_reserve=math.sqrt(k * token_price_in_quote),
+            quote_price_usd=quote_price_usd,
+            fee=fee,
+            concentrated=False,
+        )
+    value_quote = token_balance * token_price_in_quote + quote_balance
+    return Pool(
+        address,
+        dex,
+        token_reserve=value_quote / 2 / token_price_in_quote,
+        quote_reserve=value_quote / 2,
+        quote_price_usd=quote_price_usd,
+        fee=fee,
+        concentrated=True,
+    )
+
+
+def pool_output_usd(pool: Pool, amount: float) -> float:
+    """USD received for selling `amount` tokens into a single constant-product pool."""
+    if amount <= 0:
+        return 0.0
+    effective = amount * (1 - pool.fee)
+    quote_out = pool.quote_reserve * effective / (pool.token_reserve + effective)
+    return quote_out * pool.quote_price_usd
+
+
+def _marginal_at_zero(pool: Pool) -> float:
+    """USD per token for an infinitesimal sell (pool spot price net of fee)."""
+    return pool.quote_price_usd * (1 - pool.fee) * pool.quote_reserve / pool.token_reserve
+
+
+def _amount_at_marginal(pool: Pool, marginal: float) -> float:
+    """Token amount sold into `pool` at which its marginal USD price drops to `marginal`.
+
+    From d(out)/dq = P*y*x*(1-f) / (x + q(1-f))^2 = marginal.
+    """
+    x, y, g, p = pool.token_reserve, pool.quote_reserve, 1 - pool.fee, pool.quote_price_usd
+    q = (math.sqrt(x * y * g * p / marginal) - x) / g
+    return max(0.0, q)
+
+
+@dataclass(frozen=True)
+class SplitResult:
+    amounts: tuple[float, ...]  # tokens routed to each pool, same order as input
+    output_usd: float
+
+
+def optimal_split(pools: list[Pool], amount: float) -> SplitResult:
+    """Split a sell of `amount` tokens across pools to maximise USD received."""
+    usable = [p for p in pools if p.token_reserve > 0 and p.quote_reserve > 0]
+    if amount <= 0 or not usable:
+        return SplitResult(tuple(0.0 for _ in pools), 0.0)
+
+    # Bisect on the common marginal price (log scale): total routed amount is
+    # monotonically decreasing in the marginal price.
+    hi = max(_marginal_at_zero(p) for p in usable)
+    lo = hi * 1e-12
+    for _ in range(200):
+        mid = math.sqrt(lo * hi)
+        routed = sum(_amount_at_marginal(p, mid) for p in usable)
+        if routed > amount:
+            lo = mid
+        else:
+            hi = mid
+    marginal = math.sqrt(lo * hi)
+
+    raw = [_amount_at_marginal(p, marginal) if p in usable else 0.0 for p in pools]
+    total = sum(raw)
+    scale = amount / total if total > 0 else 0.0  # remove residual bisection error
+    amounts = tuple(a * scale for a in raw)
+    output = sum(pool_output_usd(p, a) for p, a in zip(pools, amounts))
+    return SplitResult(amounts, output)
+
+
+def loss_pct(amount: float, price_usd: float, output_usd: float) -> float:
+    """Share of the on-screen value lost on exit, in percent."""
+    paper = amount * price_usd
+    if paper <= 0:
+        return 0.0
+    return (1 - output_usd / paper) * 100
