@@ -8,13 +8,14 @@ import re
 from contextlib import asynccontextmanager
 
 import httpx
-from fastapi import FastAPI, HTTPException, Path
+from fastapi import FastAPI, HTTPException, Path, Query
 
 from app.clients.cache import TTLCache
 from app.clients.coingecko import CoinGeckoClient
 from app.clients.jupiter import JupiterClient
 from app.config import coingecko_api_key, data_dir
-from app.schemas import PortfolioReport
+from app.schemas import PortfolioReport, Resolved, SellQuote, TradeCheckReport
+from app.services import token as token_service
 from app.services.portfolio import build_report
 
 log = logging.getLogger("trueexit")
@@ -42,18 +43,63 @@ def health() -> dict:
     }
 
 
-@app.get("/api/portfolio/{wallet}", response_model=PortfolioReport)
-async def portfolio(wallet: str = Path(description="Solana wallet address")) -> PortfolioReport:
-    if not SOLANA_ADDRESS.match(wallet):
-        raise HTTPException(422, "Not a valid Solana wallet address.")
+def _check_address(address: str) -> None:
+    if not SOLANA_ADDRESS.match(address):
+        raise HTTPException(422, "Not a valid Solana address.")
+
+
+async def _run(label: str, fn, *args):
+    """Run a service call with per-request API clients, mapping upstream errors to HTTP."""
     try:
         async with CoinGeckoClient(coingecko_api_key(), cache=state["cache"]) as cg, JupiterClient() as jup:
-            report = await build_report(cg, jup, wallet)
+            return await fn(cg, jup, *args)
+    except token_service.TokenNotFound as e:
+        raise HTTPException(404, "CoinGecko does not know this token on Solana.") from e
     except httpx.HTTPStatusError as e:
-        log.warning("portfolio %s: upstream %s", wallet, e.response.status_code)
+        log.warning("%s: upstream %s", label, e.response.status_code)
         if e.response.status_code == 404:
-            raise HTTPException(404, "CoinGecko has no data for this wallet.") from e
+            raise HTTPException(404, "CoinGecko has no data for this address.") from e
         raise HTTPException(502, "CoinGecko request failed, try again in a minute.") from e
+
+
+@app.get("/api/resolve/{address}", response_model=Resolved)
+async def resolve(address: str = Path(description="Solana wallet or token mint address")) -> Resolved:
+    """Tell a token mint from a wallet, so one input box can take either."""
+    _check_address(address)
+    return await _run(f"resolve {address}", lambda cg, _jup: token_service.resolve(cg, address))
+
+
+@app.get("/api/token/{mint}/check", response_model=TradeCheckReport)
+async def token_check(
+    mint: str = Path(description="Token mint address"),
+    usd: float = Query(500.0, gt=0, le=10_000_000, description="Size of the buy in USD"),
+) -> TradeCheckReport:
+    """Pre-trade check: entry cost, exit cost and round trip for a buy of `usd`."""
+    _check_address(mint)
+    report = await _run(f"check {mint}", token_service.trade_check, mint, usd)
+    m = report.meta
+    log.info("check %s $%.0f: coingecko %d calls + %d cached, jupiter %d, %d ms",
+             mint, usd, m.coingecko_calls, m.coingecko_cache_hits, m.jupiter_calls, m.duration_ms)
+    return report
+
+
+@app.get("/api/token/{mint}/sell", response_model=SellQuote)
+async def token_sell(
+    mint: str = Path(description="Token mint address"),
+    amount: float = Query(gt=0, description="Tokens to sell"),
+) -> SellQuote:
+    """Model estimate and live Jupiter quote for selling `amount` tokens."""
+    _check_address(mint)
+    quote = await _run(f"sell {mint}", token_service.sell_quote, mint, amount)
+    if quote is None:
+        raise HTTPException(404, "No pool can buy this token for SOL or stablecoins.")
+    return quote
+
+
+@app.get("/api/portfolio/{wallet}", response_model=PortfolioReport)
+async def portfolio(wallet: str = Path(description="Solana wallet address")) -> PortfolioReport:
+    _check_address(wallet)
+    report = await _run(f"portfolio {wallet}", build_report, wallet)
     m = report.meta
     log.info(
         "portfolio %s: %d holdings, coingecko %d calls + %d cached, jupiter %d, %d ms",

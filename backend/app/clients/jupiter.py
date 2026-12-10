@@ -27,9 +27,7 @@ class JupiterClient:
     async def __aexit__(self, *exc: object) -> None:
         await self._http.aclose()
 
-    async def sell_quote_usd(self, mint: str, amount: float, decimals: int) -> float | None:
-        """USDC received for selling `amount` tokens, or None if Jupiter has no route."""
-        raw = int(amount * 10**decimals)
+    async def _out_amount(self, input_mint: str, output_mint: str, raw: int) -> int | None:
         if raw <= 0:
             return None
         async with self._sem:
@@ -37,11 +35,21 @@ class JupiterClient:
             try:
                 r = await self._http.get(
                     QUOTE_URL,
-                    params={"inputMint": mint, "outputMint": USDC, "amount": raw, "slippageBps": 50},
+                    params={"inputMint": input_mint, "outputMint": output_mint, "amount": raw, "slippageBps": 50},
                 )
             except httpx.HTTPError:
                 return None
         if r.status_code != 200:
             return None
         out = r.json().get("outAmount")
-        return int(out) / 10**USDC_DECIMALS if out else None
+        return int(out) if out else None
+
+    async def sell_quote_usd(self, mint: str, amount: float, decimals: int) -> float | None:
+        """USDC received for selling `amount` tokens, or None if Jupiter has no route."""
+        out = await self._out_amount(mint, USDC, int(amount * 10**decimals))
+        return out / 10**USDC_DECIMALS if out else None
+
+    async def buy_quote_tokens(self, mint: str, usd: float, decimals: int) -> float | None:
+        """Tokens received for `usd` USDC, or None if Jupiter has no route."""
+        out = await self._out_amount(USDC, mint, int(usd * 10**USDC_DECIMALS))
+        return out / 10**decimals if out else None

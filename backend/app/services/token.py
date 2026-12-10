@@ -1,0 +1,199 @@
+"""Per-token analysis shared by the portfolio report, the pre-trade check and quotes."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
+
+import httpx
+
+from app.clients.coingecko import CoinGeckoClient, NotTracked
+from app.clients.jupiter import JupiterClient
+from app.core import confidence, risk
+from app.core.exit_model import loss_pct, optimal_split
+from app.core.position import pool_views
+from app.core.trade import analyse_trade
+from app.schemas import (
+    Flag,
+    JupiterCheck,
+    JupiterRoundTrip,
+    ReportMeta,
+    Resolved,
+    SellQuote,
+    TokenSummary,
+    TradeCheckReport,
+)
+from app.services.liquidity import TokenLiquidity, load_token_liquidity
+
+log = logging.getLogger(__name__)
+
+JUPITER_FLAG_DIFF_PCT = 20.0
+LIQUIDITY_EVENT_POOLS = 3  # largest tracked (pumpswap) pools checked per token
+TRACKED_EVENT_DEXES = frozenset({"pumpswap"})  # Solana DEXes CoinGecko has liquidity events for
+SOLSCAN_TOKEN = "https://solscan.io/token/"
+GECKOTERMINAL_TOKEN = "https://www.geckoterminal.com/solana/tokens/"
+
+
+class TokenNotFound(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class TokenContext:
+    liquidity: TokenLiquidity
+    risk: risk.RiskReport
+
+    @property
+    def flags(self) -> list[Flag]:
+        return [
+            Flag(code=f.code, severity=f.severity, title=f.title, detail=f.detail, links=list(f.links))
+            for f in self.risk.flags
+        ]
+
+    @property
+    def exit_liquidity_usd(self) -> float:
+        return sum(b.pool.liquidity_usd for b in self.liquidity.pools)
+
+
+def _f(v: object) -> float | None:
+    try:
+        return float(v)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+
+
+async def _events(cg: CoinGeckoClient, pool: str) -> list[dict] | None:
+    try:
+        return await cg.liquidity_events(pool)
+    except NotTracked:
+        return None
+
+
+async def load_context(
+    cg: CoinGeckoClient, mint: str, price_usd: float | None, wallet: str | None, now: datetime
+) -> TokenContext:
+    """Pools and risk flags for a token. Raises if pool data cannot be loaded;
+    missing risk data only marks the affected checks unavailable."""
+    liq, info, holders = await asyncio.gather(
+        load_token_liquidity(cg, mint, price_usd),
+        cg.token_info(mint),
+        cg.top_holders(mint),
+        return_exceptions=True,
+    )
+    if isinstance(liq, BaseException):
+        raise liq
+    tracked = sorted(
+        (bp for bp in liq.pools if bp.pool.dex in TRACKED_EVENT_DEXES),
+        key=lambda bp: bp.pool.liquidity_usd, reverse=True,
+    )[:LIQUIDITY_EVENT_POOLS]
+    event_lists = await asyncio.gather(*(_events(cg, bp.pool.address) for bp in tracked), return_exceptions=True)
+    report = risk.assess(
+        info=None if isinstance(info, BaseException) else info,
+        holders=None if isinstance(holders, BaseException) else holders,
+        wallet=wallet,
+        exit_liquidity_usd=sum(b.pool.liquidity_usd for b in liq.pools),
+        has_market_price=price_usd is not None,
+        events_by_pool={
+            bp.pool.address: (None if isinstance(ev, BaseException) else ev) for bp, ev in zip(tracked, event_lists)
+        },
+        tracked_liquidity_usd=sum(bp.pool.liquidity_usd for bp in tracked),
+        now=now,
+    )
+    return TokenContext(liq, report)
+
+
+async def token_attrs(cg: CoinGeckoClient, mint: str) -> dict:
+    try:
+        return await cg.token(mint)
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code == 404:
+            raise TokenNotFound(mint) from e
+        raise
+
+
+def _meta(cg: CoinGeckoClient, jup: JupiterClient, started: float, now: datetime) -> ReportMeta:
+    return ReportMeta(
+        generated_at=now.isoformat(timespec="seconds"),
+        duration_ms=int((time.monotonic() - started) * 1000),
+        coingecko_calls=cg.calls,
+        coingecko_cache_hits=cg.cache_hits,
+        jupiter_calls=jup.calls,
+    )
+
+
+async def resolve(cg: CoinGeckoClient, address: str) -> Resolved:
+    """Is the address a token CoinGecko knows, or (otherwise) a wallet?"""
+    try:
+        t = await token_attrs(cg, address)
+    except TokenNotFound:
+        return Resolved(address=address, kind="wallet")
+    return Resolved(address=address, kind="token", symbol=t.get("symbol"))
+
+
+async def trade_check(cg: CoinGeckoClient, jup: JupiterClient, mint: str, usd: float) -> TradeCheckReport:
+    started, now = time.monotonic(), datetime.now(timezone.utc)
+    t = await token_attrs(cg, mint)
+    price = _f(t.get("price_usd"))
+    decimals = int(t.get("decimals") or 0)
+    ctx = await load_context(cg, mint, price, None, now)
+    pools = ctx.liquidity.pools
+    check = analyse_trade(pools, usd, has_market_price=price is not None, volume_24h_usd=ctx.liquidity.volume_24h_usd)
+
+    jupiter = None
+    views = []
+    if check is not None:
+        sell_split = optimal_split([b.pool for b in pools], check.tokens)
+        views = pool_views(pools, sell_split.amounts)
+        jup_tokens = await jup.buy_quote_tokens(mint, usd, decimals)
+        jup_back = await jup.sell_quote_usd(mint, jup_tokens, decimals) if jup_tokens else None
+        diff = (check.sell_back_usd / jup_back - 1) * 100 if jup_back else None
+        jupiter = JupiterRoundTrip(
+            buy_tokens=jup_tokens,
+            sell_usd=jup_back,
+            round_trip_pct=loss_pct(usd, 1.0, jup_back) if jup_back else None,
+            model_round_trip_pct=check.round_trip_pct,
+            diff_pct=diff,
+            flagged=diff is None or abs(diff) > JUPITER_FLAG_DIFF_PCT,
+        )
+    return TradeCheckReport(
+        token=TokenSummary(
+            mint=mint, symbol=t.get("symbol") or "?", name=t.get("name") or "", decimals=decimals,
+            price_usd=price, exit_liquidity_usd=ctx.exit_liquidity_usd,
+            volume_24h_usd=ctx.liquidity.volume_24h_usd,
+            solscan_url=SOLSCAN_TOKEN + mint, geckoterminal_url=GECKOTERMINAL_TOKEN + mint,
+        ),
+        check=check, jupiter=jupiter, pools=views, flags=ctx.flags, checks=ctx.risk.checks,
+        meta=_meta(cg, jup, started, now),
+    )
+
+
+async def sell_quote(cg: CoinGeckoClient, jup: JupiterClient, mint: str, amount: float) -> SellQuote | None:
+    """Model estimate and Jupiter quote for selling `amount` tokens (the sell-size slider)."""
+    started, now = time.monotonic(), datetime.now(timezone.utc)
+    t = await token_attrs(cg, mint)
+    price = _f(t.get("price_usd"))
+    liq = await load_token_liquidity(cg, mint, price)
+    if not liq.pools or amount <= 0:
+        return None
+    ref = liq.pools[0].spot_price_usd
+    split = optimal_split([b.pool for b in liq.pools], amount)
+    a = confidence.assess(
+        liq.pools, split.amounts, split.output_usd, amount * ref,
+        has_market_price=price is not None, volume_24h_usd=liq.volume_24h_usd,
+    )
+    quote = await jup.sell_quote_usd(mint, amount, int(t.get("decimals") or 0))
+    diff = (split.output_usd / quote - 1) * 100 if quote else None
+    return SellQuote(
+        mint=mint, amount=amount, paper_usd=amount * ref, receive_usd=split.output_usd,
+        receive_low_usd=a.low_usd, receive_high_usd=a.high_usd,
+        loss_pct=loss_pct(amount, ref, split.output_usd), confidence=a.confidence,
+        jupiter=JupiterCheck(
+            quote_usd=quote, model_usd=split.output_usd, diff_pct=diff,
+            flagged=diff is None or abs(diff) > JUPITER_FLAG_DIFF_PCT,
+        ),
+        meta=_meta(cg, jup, started, now),
+    )
+

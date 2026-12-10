@@ -25,6 +25,25 @@ def curve_sizes_usd(position_usd: float, points: int = CURVE_POINTS) -> list[flo
     return [math.exp(math.log(bottom) + i * step) for i in range(points)]
 
 
+def pool_views(built: list[BuiltPool], amounts: tuple[float, ...]) -> list[PoolView]:
+    """Pools behind an exit, largest first, with the share of USD each returns for `amounts`."""
+    outs = [pool_output_usd(b.pool, a) for b, a in zip(built, amounts)]
+    total_out = sum(outs) or 1.0
+    return sorted(
+        (
+            PoolView(
+                address=b.pool.address, dex=b.pool.dex, liquidity_usd=b.pool.liquidity_usd,
+                fee_pct=b.pool.fee * 100, fee_source=b.fee_source,
+                model="concentrated (approximated)" if b.pool.concentrated else "constant-product",
+                two_hop=b.two_hop, share_of_exit=o / total_out, url=GECKOTERMINAL_POOL + b.pool.address,
+            )
+            for b, o in zip(built, outs)
+        ),
+        key=lambda v: v.liquidity_usd,
+        reverse=True,
+    )
+
+
 def analyse_position(
     built: list[BuiltPool],
     balance: float,
@@ -73,21 +92,7 @@ def analyse_position(
         max_sell.append(MaxSell(max_loss_pct=budget, sell_usd=usd, share_of_position=usd / paper if paper else None))
 
     assert full_split is not None
-    outs = [pool_output_usd(p, a) for p, a in zip(pools, full_split.amounts)]
-    total_out = sum(outs) or 1.0
-    views = sorted(
-        (
-            PoolView(
-                address=b.pool.address, dex=b.pool.dex, liquidity_usd=b.pool.liquidity_usd,
-                fee_pct=b.pool.fee * 100, fee_source=b.fee_source,
-                model="concentrated (approximated)" if b.pool.concentrated else "constant-product",
-                two_hop=b.two_hop, share_of_exit=o / total_out, url=GECKOTERMINAL_POOL + b.pool.address,
-            )
-            for b, o in zip(built, outs)
-        ),
-        key=lambda v: v.liquidity_usd,
-        reverse=True,
-    )
+    views = pool_views(built, full_split.amounts)
     return PositionExit(
         price_usd=price, paper_usd=paper, sells=sells, curve=curve, max_sell=max_sell,
         confidence=full_assessment.confidence, confidence_reasons=list(full_assessment.reasons),

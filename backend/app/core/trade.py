@@ -1,0 +1,100 @@
+"""Pre-trade check: what entering a position of $X costs, and what getting out of
+it would cost at today's liquidity. Pure functions, no I/O.
+
+Both legs are priced against the pools as they are now. The round trip is "buy
+now, sell later at the same market price": it is the cost the trader carries
+from liquidity alone, before the price moves either way. (Selling back into the
+pool your own buy just moved would only cost fees, which says nothing about the
+exit you will face later.)
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import replace
+
+from app.core import confidence
+from app.core.exit_model import buy_side, loss_pct, max_amount_within_loss, optimal_split
+from app.core.pools import BuiltPool
+from app.core.position import LOSS_BUDGETS_PCT, CURVE_MIN_USD
+from app.schemas import MaxSell, RoundTripPoint, TradeCheck
+
+CURVE_POINTS = 16
+
+
+def _round_trip(sell_pools: list, buy_pools: list, price: float, usd: float) -> tuple[float, float, float, object, object]:
+    """(tokens bought, token value at market, USD from selling them back, buy split, sell split)."""
+    buy = optimal_split(buy_pools, usd)
+    tokens = buy.output_usd / price
+    sell = optimal_split(sell_pools, tokens)
+    return tokens, buy.output_usd, sell.output_usd, buy, sell
+
+
+def curve_sizes_usd(usd: float, points: int = CURVE_POINTS) -> list[float]:
+    top = max(usd * 5, 1_000.0)
+    step = (math.log(top) - math.log(CURVE_MIN_USD)) / (points - 1)
+    return [math.exp(math.log(CURVE_MIN_USD) + i * step) for i in range(points)]
+
+
+def analyse_trade(
+    built: list[BuiltPool],
+    usd: float,
+    *,
+    has_market_price: bool,
+    volume_24h_usd: float | None,
+) -> TradeCheck | None:
+    """Entry, exit and round-trip cost of buying `usd` worth of the token, or None without pools."""
+    if not built or usd <= 0:
+        return None
+    price = built[0].spot_price_usd  # reconciled pools all sit at the market price
+    if price <= 0:
+        return None
+    sell_pools = [b.pool for b in built]
+    buy_built = [replace(b, pool=buy_side(b.pool, price)) for b in built]
+    buy_pools = [b.pool for b in buy_built]
+
+    tokens, value, back, buy, sell = _round_trip(sell_pools, buy_pools, price, usd)
+    kw = dict(has_market_price=has_market_price, volume_24h_usd=volume_24h_usd)
+    entry_a = confidence.assess(buy_built, buy.amounts, buy.output_usd, usd, **kw)
+    exit_a = confidence.assess(built, sell.amounts, back, value, **kw)
+    # The weaker of the two legs sets the confidence of the whole check.
+    order = {"high": 0, "medium": 1, "low": 2}
+    weaker = max(entry_a, exit_a, key=lambda a: order[a.confidence])
+
+    curve = []
+    for size in curve_sizes_usd(usd):
+        _, v, b, _, _ = _round_trip(sell_pools, buy_pools, price, size)
+        curve.append(RoundTripPoint(
+            usd=size,
+            entry_loss_pct=loss_pct(size, 1.0, v),
+            exit_loss_pct=loss_pct(v / price, price, b),
+            round_trip_pct=loss_pct(size, 1.0, b),
+        ))
+
+    max_buy = [
+        MaxSell(max_loss_pct=p, sell_usd=max_amount_within_loss(buy_pools, 1.0, p), share_of_position=None)
+        for p in LOSS_BUDGETS_PCT
+    ]
+    max_position = [
+        MaxSell(max_loss_pct=p, sell_usd=max_amount_within_loss(sell_pools, price, p) * price, share_of_position=None)
+        for p in LOSS_BUDGETS_PCT
+    ]
+    return TradeCheck(
+        usd=usd,
+        tokens=tokens,
+        value_usd=value,
+        entry_loss_pct=loss_pct(usd, 1.0, value),
+        sell_back_usd=back,
+        # Range of the round trip: both legs' model errors compound.
+        sell_back_low_usd=back * (entry_a.low_usd / buy.output_usd) * (exit_a.low_usd / back) if back and buy.output_usd else 0.0,
+        sell_back_high_usd=min(
+            back * (entry_a.high_usd / buy.output_usd) * (exit_a.high_usd / back), usd
+        ) if back and buy.output_usd else 0.0,
+        exit_loss_pct=loss_pct(tokens, price, back),
+        round_trip_pct=loss_pct(usd, 1.0, back),
+        confidence=weaker.confidence,
+        confidence_reasons=sorted(set(entry_a.reasons) | set(exit_a.reasons)),
+        max_buy=max_buy,
+        max_position=max_position,
+        curve=curve,
+    )

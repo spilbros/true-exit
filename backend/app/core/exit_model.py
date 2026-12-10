@@ -173,3 +173,24 @@ def max_amount_within_loss(pools: list[Pool], price_usd: float, max_loss_pct: fl
         else:
             hi = mid
     return lo
+
+
+def buy_side(pool: Pool, token_price_usd: float) -> Pool:
+    """The same pool seen from a buyer: USD in, token value (at market price) out.
+
+    Buying the token with the pool's quote asset is selling quote into the pool.
+    Express the quote reserve in USD and value the token reserve at the market
+    price, and every sell-side function (optimal_split, loss_pct,
+    max_amount_within_loss with price 1.0) answers buy-side questions in USD.
+    Assumes the buyer holds whatever quote asset each pool needs (SOL, USDC...),
+    as a router does by converting first.
+    """
+    return Pool(
+        pool.address,
+        pool.dex,
+        token_reserve=pool.quote_reserve * pool.quote_price_usd,
+        quote_reserve=pool.token_reserve,
+        quote_price_usd=token_price_usd,
+        fee=pool.fee,
+        concentrated=pool.concentrated,
+    )

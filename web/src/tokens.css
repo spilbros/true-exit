@@ -1,0 +1,50 @@
+/* Hallmark · genre: modern-minimal · macrostructure: Stat-Led · theme: custom (Cobalt discipline, dark ground)
+ * vibe: "trader's terminal, dense, honest numbers"
+ * paper oklch(17% 0.012 255) · accent oklch(72% 0.15 240) electric blue · loss oklch(68% 0.17 25)
+ * fonts: Space Grotesk (display) + Inter (body) + JetBrains Mono (figures, labels)
+ * axes: dark / grotesk-sans / cool · enrichment: none (data is the image) · nav: N9 edge-aligned · footer: Ft2 inline
+ */
+@theme {
+  /* Surfaces: cool graphite, never #000 */
+  --color-paper: oklch(17% 0.012 255);
+  --color-paper-2: oklch(20.5% 0.014 255);
+  --color-paper-3: oklch(24% 0.016 255);
+  --color-rule: oklch(30% 0.016 255);
+  --color-rule-2: oklch(38% 0.018 255);
+
+  /* Ink: cool light, never #fff */
+  --color-ink: oklch(95% 0.008 250);
+  --color-ink-2: oklch(82% 0.012 250);
+  --color-muted: oklch(64% 0.014 250);
+  --color-faint: oklch(50% 0.014 250);
+
+  /* One interactive signal */
+  --color-accent: oklch(72% 0.15 240);
+  --color-accent-strong: oklch(80% 0.13 240);
+  --color-accent-ink: oklch(17% 0.03 250);
+  --color-accent-wash: oklch(72% 0.15 240 / 0.12);
+
+  /* Semantic: loss, caution, fine. Used on numbers and flags only. */
+  --color-loss: oklch(68% 0.17 25);
+  --color-loss-wash: oklch(68% 0.17 25 / 0.12);
+  --color-warn: oklch(80% 0.13 80);
+  --color-warn-wash: oklch(80% 0.13 80 / 0.12);
+  --color-fine: oklch(76% 0.12 160);
+  --color-fine-wash: oklch(76% 0.12 160 / 0.12);
+
+  --font-display: "Space Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --text-figure: clamp(3rem, 9vw + 0.5rem, 7.5rem);
+  --text-figure--line-height: 0.95;
+  --text-display: clamp(2.25rem, 4vw + 1rem, 4rem);
+  --text-display--line-height: 1.02;
+
+  --radius-ctl: 6px;
+  --radius-panel: 10px;
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+}

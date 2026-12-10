@@ -115,3 +115,77 @@ class PortfolioReport(BaseModel):
     skipped_count: int  # dust, unpriced or beyond the analysis limit
     skipped_usd: float
     meta: ReportMeta
+
+
+class RoundTripPoint(BaseModel):
+    usd: float  # size of the buy
+    entry_loss_pct: float
+    exit_loss_pct: float
+    round_trip_pct: float
+
+
+class TradeCheck(BaseModel):
+    usd: float  # spent on the buy
+    tokens: float  # received
+    value_usd: float  # tokens * market price
+    entry_loss_pct: float
+    sell_back_usd: float  # selling those tokens at today's liquidity
+    sell_back_low_usd: float
+    sell_back_high_usd: float
+    exit_loss_pct: float
+    round_trip_pct: float  # 1 - sell_back / usd
+    confidence: Confidence
+    confidence_reasons: list[str]
+    max_buy: list[MaxSell]  # largest buy within an entry loss budget
+    max_position: list[MaxSell]  # largest position you can exit within the budget
+    curve: list[RoundTripPoint]
+
+
+class JupiterRoundTrip(BaseModel):
+    buy_tokens: float | None  # tokens Jupiter would give for the USDC
+    sell_usd: float | None  # USDC Jupiter would give for those tokens
+    round_trip_pct: float | None
+    model_round_trip_pct: float
+    diff_pct: float | None  # model sell-back / Jupiter sell-back - 1, in percent
+    flagged: bool
+
+
+class TokenSummary(BaseModel):
+    mint: str
+    symbol: str
+    name: str
+    decimals: int
+    price_usd: float | None
+    exit_liquidity_usd: float
+    volume_24h_usd: float | None
+    solscan_url: str
+    geckoterminal_url: str
+
+
+class TradeCheckReport(BaseModel):
+    token: TokenSummary
+    check: TradeCheck | None  # None: no pool can sell you this token
+    jupiter: JupiterRoundTrip | None
+    pools: list[PoolView]
+    flags: list[Flag]
+    checks: dict[str, Literal["ok", "flagged", "unavailable"]]
+    meta: ReportMeta
+
+
+class SellQuote(BaseModel):
+    mint: str
+    amount: float
+    paper_usd: float
+    receive_usd: float
+    receive_low_usd: float
+    receive_high_usd: float
+    loss_pct: float
+    confidence: Confidence
+    jupiter: JupiterCheck | None
+    meta: ReportMeta
+
+
+class Resolved(BaseModel):
+    address: str
+    kind: Literal["token", "wallet"]
+    symbol: str | None = None

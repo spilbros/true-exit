@@ -1,0 +1,300 @@
+import { ApiError, api, type Holding, type PortfolioReport, type SellQuote } from "../api";
+import { SizeChart, interpolate } from "../chart";
+import { esc, pct, price, short, signedPct, tokens, usd } from "../format";
+import type { Cleanup } from "../main";
+import {
+  checkGrid,
+  confidenceChip,
+  errorBox,
+  flagList,
+  jupiterLine,
+  jupiterSwapUrl,
+  poolTable,
+  rangeText,
+  skeleton,
+} from "../ui";
+
+const QUOTE_DEBOUNCE_MS = 400;
+
+export function renderWallet(view: HTMLElement, wallet: string): Cleanup {
+  const charts = new Map<string, SizeChart>();
+  const aborts = new Set<AbortController>();
+  let alive = true;
+
+  const load = async () => {
+    view.innerHTML = loadingState(wallet);
+    try {
+      const report = await api.portfolio(wallet);
+      if (!alive) return;
+      view.innerHTML = reportView(report);
+      tickFigure(view.querySelector<HTMLElement>("[data-figure]")!, report.receive_usd);
+      bindRows(view, report);
+    } catch (e) {
+      if (!alive) return;
+      view.innerHTML = errorBox(e instanceof ApiError ? e.message : "Something went wrong loading this wallet.");
+      view.querySelector("[data-retry]")?.addEventListener("click", load);
+    }
+  };
+
+  function bindRows(scope: HTMLElement, report: PortfolioReport) {
+    scope.querySelectorAll<HTMLButtonElement>("[data-row]").forEach((btn) => {
+      btn.addEventListener("click", () => toggle(btn.dataset.row!));
+    });
+    scope.querySelectorAll<HTMLAnchorElement>("[data-jump]").forEach((a) => {
+      a.addEventListener("click", (e) => {
+        e.preventDefault();
+        const mint = a.dataset.jump!;
+        const row = scope.querySelector<HTMLElement>(`[data-row="${mint}"]`);
+        if (row?.getAttribute("aria-expanded") !== "true") toggle(mint);
+        row?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+      });
+    });
+
+    function toggle(mint: string) {
+      const btn = scope.querySelector<HTMLButtonElement>(`[data-row="${mint}"]`)!;
+      const panel = scope.querySelector<HTMLElement>(`[data-panel="${mint}"]`)!;
+      const open = btn.getAttribute("aria-expanded") !== "true";
+      btn.setAttribute("aria-expanded", String(open));
+      panel.hidden = !open;
+      if (!open) {
+        charts.get(mint)?.destroy();
+        charts.delete(mint);
+        return;
+      }
+      const h = report.holdings.find((x) => x.mint === mint)!;
+      panel.innerHTML = detail(h);
+      if (h.exit) mountExit(panel, h);
+    }
+  }
+
+  function mountExit(panel: HTMLElement, h: Holding) {
+    const exit = h.exit!;
+    const curve = exit.curve.map((p) => ({ x: p.sell_usd, y: p.loss_pct }));
+    const chart = new SizeChart(
+      panel.querySelector("canvas")!,
+      [{ label: "you lose", points: curve, color: "loss", fill: true }],
+      "sell size (on-screen value)",
+    );
+    charts.set(h.mint, chart);
+
+    const slider = panel.querySelector<HTMLInputElement>("[data-slider]")!;
+    const out = panel.querySelector<HTMLElement>("[data-slider-out]")!;
+    const jup = panel.querySelector<HTMLElement>("[data-slider-jup]")!;
+    const swap = panel.querySelector<HTMLAnchorElement>("[data-swap-hint]")!;
+    let timer = 0;
+    let ctl: AbortController | null = null;
+
+    const update = () => {
+      const frac = Number(slider.value) / 100;
+      const paper = exit.paper_usd * frac;
+      const loss = frac >= 1 ? exit.sells[exit.sells.length - 1].loss_pct : interpolate(curve, paper);
+      const get = paper * (1 - loss / 100);
+      const amount = h.balance * frac;
+      out.innerHTML = sliderReadout(frac, amount, h.symbol, paper, get, loss);
+      swap.textContent = `Enter ${tokens(amount)} ${h.symbol} on Jupiter`;
+      chart.setMarker(paper, loss);
+      jup.innerHTML = `<span class="text-faint">Jupiter quote: updating…</span>`;
+      clearTimeout(timer);
+      timer = window.setTimeout(() => fetchQuote(amount), QUOTE_DEBOUNCE_MS);
+    };
+
+    const fetchQuote = async (amount: number) => {
+      ctl?.abort();
+      ctl = new AbortController();
+      aborts.add(ctl);
+      try {
+        const q = await api.sell(h.mint, amount, ctl.signal);
+        jup.innerHTML = quoteLine(q);
+      } catch (e) {
+        if ((e as Error).name !== "AbortError") jup.innerHTML = `<span class="text-faint">Jupiter quote unavailable right now.</span>`;
+      }
+    };
+
+    slider.addEventListener("input", update);
+    update();
+  }
+
+  load();
+  return () => {
+    alive = false;
+    charts.forEach((c) => c.destroy());
+    aborts.forEach((a) => a.abort());
+  };
+}
+
+function loadingState(wallet: string): string {
+  return `<div aria-busy="true">
+    <p class="label">Wallet ${esc(short(wallet))}</p>
+    <div class="mt-6 space-y-4">${skeleton(["h-24 w-2/3 max-w-lg", "w-1/2 max-w-sm", "w-1/3 max-w-xs"])}</div>
+    <p class="mt-8 text-sm text-muted">Reading every pool your tokens trade in and asking Jupiter for live quotes. The first look at a wallet takes a few seconds.</p>
+    <div class="mt-10 space-y-3">${skeleton(["w-full", "w-full", "w-full", "w-11/12"])}</div>
+  </div>`;
+}
+
+function reportView(r: PortfolioReport): string {
+  const analysed = r.holdings.filter((h) => h.status === "analysed" && h.jupiter?.quote_usd != null);
+  const jupTotal = analysed.reduce((s, h) => s + h.jupiter!.quote_usd!, 0);
+  const modelTotal = analysed.reduce((s, h) => s + h.receive_usd, 0);
+  const jupDiff = jupTotal ? (modelTotal / jupTotal - 1) * 100 : null;
+  const holdingYou = r.holding_you.map((m) => r.holdings.find((h) => h.mint === m)!).filter(Boolean);
+
+  return `
+  <section class="reveal">
+    <p class="label">Wallet <a class="link num normal-case" href="https://solscan.io/account/${esc(r.wallet)}" target="_blank" rel="noopener">${esc(short(r.wallet))}</a></p>
+    <div class="mt-4 flex flex-wrap items-end gap-x-8 gap-y-3">
+      <p class="num text-figure font-medium text-ink" data-figure>${usd(r.receive_usd)}</p>
+      <h1 class="max-w-md pb-2 text-2xl font-medium sm:text-3xl">is what you'd actually get for <span class="num">${usd(r.paper_usd)}</span> on paper.</h1>
+    </div>
+    <dl class="mt-10 grid border-y border-rule sm:grid-cols-3">
+      <div class="border-rule py-4 sm:border-r sm:pr-6">
+        <dt class="label">You'd lose selling everything</dt>
+        <dd class="num mt-1 text-xl loss">−${usd(r.loss_usd)} <span class="text-base">(${pct(r.loss_pct)})</span></dd>
+      </div>
+      <div class="border-t border-rule py-4 sm:border-t-0 sm:border-r sm:px-6">
+        <dt class="label" title="Our model is exact for constant-product pools and approximate for concentrated-liquidity pools; the range covers the measured error.">Likely range</dt>
+        <dd class="num mt-1 text-xl text-ink">${rangeText(r.receive_low_usd, r.receive_high_usd)}</dd>
+      </div>
+      <div class="border-t border-rule py-4 sm:border-t-0 sm:pl-6">
+        <dt class="label" title="Sum of Jupiter's live quotes for selling each analysed position in full, on its own.">Jupiter's live quotes</dt>
+        <dd class="num mt-1 text-xl text-ink">${jupTotal ? `${usd(jupTotal)} <span class="text-base text-muted">(we're ${signedPct(jupDiff)})</span>` : "—"}</dd>
+      </div>
+    </dl>
+    ${
+      holdingYou.length
+        ? `<p class="mt-6 text-ink-2">Hardest to get out of:
+            ${holdingYou.map((h) => `<a class="link" href="#" data-jump="${esc(h.mint)}">${esc(h.symbol)}</a> <span class="num loss">−${usd(h.loss_usd)}</span>`).join(" · ")}</p>`
+        : ""
+    }
+  </section>
+
+  <section class="mt-14">
+    <h2 class="text-xl font-medium">Every position, sold in full today</h2>
+    <p class="mt-1 text-sm text-muted">Open a row to pick a smaller size, see the curve and the pools behind it.</p>
+    <div class="mt-5 border-t border-rule" role="list">
+      <div class="label hidden grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))_minmax(0,1.1fr)] gap-4 border-b border-rule px-3 py-2 md:grid">
+        <span>Token</span><span class="text-right">On paper</span><span class="text-right">You'd get</span><span class="text-right">You'd lose</span><span class="text-right">Confidence · flags</span>
+      </div>
+      ${r.holdings.map(row).join("")}
+    </div>
+    ${r.skipped_count ? `<p class="mt-3 text-xs text-muted">${r.skipped_count} more holdings worth ${usd(r.skipped_usd)} in total are dust or have no price and are left out.</p>` : ""}
+  </section>
+
+  <p class="mt-12 text-xs text-faint">
+    Generated ${new Date(r.meta.generated_at).toLocaleString()} · ${r.meta.coingecko_calls} CoinGecko API calls
+    (${r.meta.coingecko_cache_hits} from cache) · ${r.meta.jupiter_calls} Jupiter quotes · ${(r.meta.duration_ms / 1000).toFixed(1)} s
+  </p>`;
+}
+
+function row(h: Holding): string {
+  const expandable = h.status !== "cash";
+  const flagCount = h.flags.filter((f) => f.severity !== "info").length;
+  const right =
+    h.status === "cash"
+      ? `<span class="chip chip-neutral">cash</span>`
+      : h.status === "error"
+        ? `<span class="chip chip-warn">no data</span>`
+        : h.status === "no_route"
+          ? `<span class="chip chip-loss">can't sell</span>`
+          : `${confidenceChip(h.exit!.confidence, [], true)}${flagCount ? ` <span class="chip chip-${h.flags[0].severity === "high" ? "high" : "medium"}">${flagCount} flag${flagCount > 1 ? "s" : ""}</span>` : ""}`;
+  const inner = `
+    <span class="flex min-w-0 items-baseline gap-2">
+      <span class="truncate font-medium text-ink">${esc(h.symbol)}</span>
+      ${h.name && h.name.toLowerCase() !== h.symbol.toLowerCase() ? `<span class="hidden truncate text-sm text-faint sm:inline">${esc(h.name)}</span>` : ""}
+    </span>
+    <span class="num text-right">${usd(h.paper_usd)}</span>
+    <span class="num text-right text-ink">${h.status === "error" ? "—" : usd(h.receive_usd)}</span>
+    <span class="num text-right ${h.loss_pct >= 2 ? "loss" : "text-muted"}">${h.status === "cash" || h.status === "error" ? "—" : pct(h.loss_pct)}</span>
+    <span class="col-span-full flex flex-wrap justify-start gap-1.5 md:col-span-1 md:justify-end">${right}</span>`;
+  const grid = "grid grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))] items-center gap-x-4 gap-y-2 px-3 py-3.5 md:grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))_minmax(0,1.1fr)]";
+  if (!expandable) return `<div role="listitem" class="${grid} border-b border-rule">${inner}</div>`;
+  return `<div role="listitem" class="border-b border-rule">
+    <button class="row ${grid} w-full scroll-mt-4 text-left" data-row="${esc(h.mint)}" aria-expanded="false" aria-controls="panel-${esc(h.mint)}">${inner}</button>
+    <div id="panel-${esc(h.mint)}" data-panel="${esc(h.mint)}" hidden></div>
+  </div>`;
+}
+
+function detail(h: Holding): string {
+  const links = `<p class="text-xs text-muted"><a class="link num" href="${esc(h.solscan_url)}" target="_blank" rel="noopener">${esc(short(h.mint))}</a> · ${tokens(h.balance)} ${esc(h.symbol)} · price ${price(h.price_usd)}</p>`;
+  if (!h.exit) {
+    return `<div class="space-y-5 px-3 pb-8 pt-2">
+      ${links}
+      <p class="text-ink">${esc(h.status_detail ?? "No exit data for this token.")}</p>
+      ${h.flags.length ? flagList(h.flags) : ""}
+    </div>`;
+  }
+  const e = h.exit;
+  return `<div class="reveal grid gap-8 px-3 pb-10 pt-2 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+    <div class="min-w-0 space-y-6">
+      ${links}
+      <div>
+        <label class="label" for="s-${esc(h.mint)}">How much would you sell?</label>
+        <input id="s-${esc(h.mint)}" type="range" min="1" max="100" value="100" step="1" class="range mt-4" data-slider />
+        <div class="mt-4" data-slider-out aria-live="polite"></div>
+        <p class="mt-2 text-sm" data-slider-jup></p>
+      </div>
+      <div class="h-56 sm:h-64"><canvas aria-label="How much you lose by sell size for ${esc(h.symbol)}" role="img"></canvas></div>
+      <div class="flex flex-wrap items-center gap-3">
+        <a class="btn btn-primary px-4 py-2 text-sm" href="${jupiterSwapUrl("sell", h.mint)}" target="_blank" rel="noopener">Sell on Jupiter ↗</a>
+        <span class="text-xs text-muted" data-swap-hint></span>
+      </div>
+      <p class="text-xs text-faint">Sliding shows our estimate instantly; the Jupiter quote for the same size follows a moment later.</p>
+    </div>
+    <div class="min-w-0 space-y-8">
+      <div>
+        <h3 class="label">Sell without losing more than</h3>
+        <table class="mt-2 w-full text-sm"><tbody>${e.max_sell
+          .map(
+            (m) => `<tr class="border-b border-rule last:border-0">
+            <td class="num py-2 text-muted">${pct(m.max_loss_pct, 0)}</td>
+            <td class="num py-2 text-right text-ink">${usd(m.sell_usd)}</td>
+            <td class="num py-2 text-right text-muted">${m.share_of_position != null ? (m.share_of_position >= 1 ? "whole position" : `${pct(m.share_of_position * 100, 0)} of it`) : ""}</td></tr>`,
+          )
+          .join("")}</tbody></table>
+      </div>
+      <div>
+        <h3 class="label">Full exit: our estimate vs Jupiter</h3>
+        <p class="mt-2 text-sm"><span class="num text-ink">${usd(h.receive_usd)}</span> <span class="text-muted">(${rangeText(h.receive_low_usd, h.receive_high_usd)})</span> ${confidenceChip(e.confidence, e.confidence_reasons)}</p>
+        <p class="mt-1 text-sm">Jupiter: ${jupiterLine(h.jupiter)}</p>
+      </div>
+      <div><h3 class="label mb-3">Risk flags</h3>${flagList(h.flags)}</div>
+      <details class="group">
+        <summary class="label cursor-pointer select-none hover:text-ink">Checks run (${Object.keys(h.checks).length})</summary>
+        <div class="mt-2">${checkGrid(h.checks)}</div>
+      </details>
+      <details class="group">
+        <summary class="label cursor-pointer select-none hover:text-ink">Pools behind this exit (${e.pools.length})</summary>
+        <div class="mt-2">${poolTable(e.pools, "Takes")}</div>
+      </details>
+    </div>
+  </div>`;
+}
+
+function sliderReadout(frac: number, amount: number, symbol: string, paper: number, get: number, loss: number): string {
+  return `<p class="text-sm text-muted"><span class="num text-ink">${pct(frac * 100, 0)}</span> of your position ·
+      <span class="num">${tokens(amount)}</span> ${esc(symbol)}</p>
+    <p class="mt-2 flex flex-wrap items-baseline gap-x-3 text-lg">
+      <span class="text-muted">worth <span class="num">${usd(paper)}</span> on screen,</span>
+      <span class="text-ink">you'd get <span class="num font-medium">${usd(get)}</span></span>
+      <span class="num loss">−${pct(loss)}</span>
+    </p>`;
+}
+
+function quoteLine(q: SellQuote): string {
+  const j = q.jupiter;
+  const model = `Exact estimate <span class="num text-ink">${usd(q.receive_usd)}</span>`;
+  if (!j || j.quote_usd == null) return `${model} · <span class="chip chip-loss">no route on Jupiter</span>`;
+  return `${model} · Jupiter quote <span class="num text-ink">${usd(j.quote_usd)}</span>
+    <span class="chip ${j.flagged ? "chip-loss" : "chip-neutral"}">we're ${signedPct(j.diff_pct)}</span>`;
+}
+
+/** Count the hero figure up from zero once (skipped under reduced motion). */
+function tickFigure(el: HTMLElement, target: number): void {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const start = performance.now();
+  const step = (t: number) => {
+    const k = Math.min(1, (t - start) / 500);
+    el.textContent = usd(target * (1 - (1 - k) ** 3));
+    if (k < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}

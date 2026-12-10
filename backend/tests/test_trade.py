@@ -1,0 +1,51 @@
+import pytest
+
+from app.core.exit_model import Pool, buy_side, optimal_split
+from app.core.pools import USDC, BuiltPool
+from app.core.trade import analyse_trade
+
+
+def bp(token, quote, quote_usd=1.0, fee=0.0025, concentrated=False, addr="p"):
+    return BuiltPool(Pool(addr, "raydium", token, quote, quote_usd, fee, concentrated), "dex default", USDC)
+
+
+def test_buy_side_matches_constant_product_buy_formula():
+    # 1M tokens vs 1,000 SOL at $100: token price $0.10.
+    pool = Pool("p", "raydium", 1_000_000, 1_000, 100.0, 0.003)
+    usd = 5_000
+    sol_in = usd / 100
+    tokens = 1_000_000 * sol_in * 0.997 / (1_000 + sol_in * 0.997)
+    out = optimal_split([buy_side(pool, 0.1)], usd).output_usd
+    assert out == pytest.approx(tokens * 0.1)
+
+
+def test_round_trip_costs_more_than_either_leg_and_grows_with_size():
+    pools = [bp(1_000_000, 100_000), bp(500_000, 50_000, concentrated=True, addr="c")]
+    small = analyse_trade(pools, 100, has_market_price=True, volume_24h_usd=1e5)
+    big = analyse_trade(pools, 20_000, has_market_price=True, volume_24h_usd=1e5)
+    assert small and big
+    for t in (small, big):
+        assert t.round_trip_pct > t.entry_loss_pct > 0
+        assert t.round_trip_pct > t.exit_loss_pct > 0
+        assert t.sell_back_low_usd <= t.sell_back_usd <= t.sell_back_high_usd <= t.usd
+    assert big.round_trip_pct > small.round_trip_pct
+    # Two 0.25% fees plus ~0.067% price impact per leg ($100 spread over $150k of quote).
+    assert small.round_trip_pct == pytest.approx(0.5 + 2 * 0.1 * 0.67, abs=0.05)
+
+
+def test_max_sizes_are_ordered_and_respect_budgets():
+    pools = [bp(1_000_000, 100_000)]
+    t = analyse_trade(pools, 1_000, has_market_price=True, volume_24h_usd=1e5)
+    assert t
+    assert [m.sell_usd for m in t.max_buy] == sorted(m.sell_usd for m in t.max_buy)
+    # Buying $x into a symmetric CP pool costs the same as selling $x worth: limits match.
+    for b, p in zip(t.max_buy, t.max_position):
+        assert b.sell_usd == pytest.approx(p.sell_usd, rel=0.05)
+
+
+def test_curve_is_monotonic_and_no_pools_gives_none():
+    t = analyse_trade([bp(1_000_000, 100_000)], 500, has_market_price=True, volume_24h_usd=1e5)
+    assert t
+    rts = [p.round_trip_pct for p in t.curve]
+    assert rts == sorted(rts)
+    assert analyse_trade([], 500, has_market_price=True, volume_24h_usd=None) is None

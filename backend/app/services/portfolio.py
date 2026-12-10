@@ -7,37 +7,25 @@ import logging
 import time
 from datetime import datetime, timezone
 
-from app.clients.coingecko import CoinGeckoClient, NotTracked
+from app.clients.coingecko import CoinGeckoClient
 from app.clients.jupiter import JupiterClient
-from app.core import risk
 from app.core.pools import CASH_MINTS
 from app.core.position import analyse_position
-from app.schemas import Flag, Holding, JupiterCheck, PortfolioReport, ReportMeta
-from app.services.liquidity import load_token_liquidity
+from app.schemas import Holding, JupiterCheck, PortfolioReport, ReportMeta
+from app.services.token import JUPITER_FLAG_DIFF_PCT, SOLSCAN_TOKEN, load_context
 
 log = logging.getLogger(__name__)
 
 MAX_ANALYSED_TOKENS = 20  # by value; the rest are counted as skipped
 DUST_USD = 1.0
-JUPITER_FLAG_DIFF_PCT = 20.0
-LIQUIDITY_EVENT_POOLS = 3  # largest tracked (pumpswap) pools checked per token
-TRACKED_EVENT_DEXES = frozenset({"pumpswap"})  # Solana DEXes CoinGecko has liquidity events for
 HOLDING_YOU_MIN_LOSS_PCT = 2.0
 HOLDING_YOU_MAX = 3
-SOLSCAN_TOKEN = "https://solscan.io/token/"
 
 
 def _f(v: object) -> float | None:
     try:
         return float(v)  # type: ignore[arg-type]
     except (TypeError, ValueError):
-        return None
-
-
-async def _events(cg: CoinGeckoClient, pool: str) -> list[dict] | None:
-    try:
-        return await cg.liquidity_events(pool)
-    except NotTracked:
         return None
 
 
@@ -56,42 +44,18 @@ async def analyse_holding(
             **base, status="cash", status_detail="SOL and stablecoins are counted at face value.",
             receive_usd=paper, receive_low_usd=paper, receive_high_usd=paper, loss_usd=0.0, loss_pct=0.0,
         )
-
-    liq, info, holders = await asyncio.gather(
-        load_token_liquidity(cg, mint, price),
-        cg.token_info(mint),
-        cg.top_holders(mint),
-        return_exceptions=True,
-    )
-    if isinstance(liq, BaseException):
-        log.warning("liquidity for %s failed: %r", mint, liq)
+    try:
+        ctx = await load_context(cg, mint, price, wallet, now)
+    except Exception as e:  # one broken token must not sink the whole report
+        log.warning("token %s failed: %r", mint, e)
         return Holding(
             **base, status="error", status_detail="Could not load pool data from CoinGecko.",
             receive_usd=0.0, receive_low_usd=0.0, receive_high_usd=0.0, loss_usd=0.0, loss_pct=0.0,
         )
-    info = None if isinstance(info, BaseException) else info
-    holders = None if isinstance(holders, BaseException) else holders
-
-    pos = analyse_position(liq.pools, balance, has_market_price=price is not None, volume_24h_usd=liq.volume_24h_usd)
-
-    tracked = sorted(
-        (bp for bp in liq.pools if bp.pool.dex in TRACKED_EVENT_DEXES),
-        key=lambda bp: bp.pool.liquidity_usd, reverse=True,
-    )[:LIQUIDITY_EVENT_POOLS]
-    event_lists = await asyncio.gather(*(_events(cg, bp.pool.address) for bp in tracked), return_exceptions=True)
-    events_by_pool = {
-        bp.pool.address: (None if isinstance(ev, BaseException) else ev) for bp, ev in zip(tracked, event_lists)
-    }
-    report = risk.assess(
-        info=info, holders=holders, wallet=wallet,
-        exit_liquidity_usd=pos.exit_liquidity_usd if pos else 0.0,
-        has_market_price=price is not None,
-        events_by_pool=events_by_pool,
-        tracked_liquidity_usd=sum(bp.pool.liquidity_usd for bp in tracked),
-        now=now,
+    pos = analyse_position(
+        ctx.liquidity.pools, balance, has_market_price=price is not None, volume_24h_usd=ctx.liquidity.volume_24h_usd
     )
-    flags = [Flag(code=f.code, severity=f.severity, title=f.title, detail=f.detail, links=list(f.links))
-             for f in report.flags]
+    flags, report = ctx.flags, ctx.risk
 
     if pos is None:
         return Holding(

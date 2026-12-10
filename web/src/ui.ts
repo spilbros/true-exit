@@ -1,0 +1,112 @@
+import type { CheckStatus, Confidence, Flag, JupiterCheck, PoolView } from "./api";
+import { esc, pct, signedPct, usd } from "./format";
+
+const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+
+/** jup.ag swap page for a pair. The user signs the swap themselves; we never execute. */
+export function jupiterSwapUrl(side: "buy" | "sell", mint: string): string {
+  return side === "sell" ? `https://jup.ag/swap/${mint}-${USDC}` : `https://jup.ag/swap/${USDC}-${mint}`;
+}
+
+const CONFIDENCE_TEXT: Record<Confidence, string> = {
+  high: "Exact formula for these pools. Typically within ±1% of Jupiter.",
+  medium: "Part of the route is approximated (concentrated liquidity or an intermediate token). Shown as a range.",
+  low: "Inputs are stale (no current price or no trades today). Treat as a rough range.",
+};
+
+export function confidenceChip(c: Confidence, reasons: string[] = [], compact = false): string {
+  const cls = c === "high" ? "chip-fine" : c === "medium" ? "chip-warn" : "chip-loss";
+  const title = [`${c[0].toUpperCase()}${c.slice(1)} confidence.`, CONFIDENCE_TEXT[c], ...reasons].join(" ");
+  return `<span class="chip ${cls}" title="${esc(title)}">${c}${compact ? "" : " confidence"}</span>`;
+}
+
+export function rangeText(low: number, high: number): string {
+  return `${usd(low)} – ${usd(high)}`;
+}
+
+export function jupiterLine(j: JupiterCheck | null): string {
+  if (!j) return `<span class="text-faint">not checked</span>`;
+  if (j.quote_usd == null) return `<span class="chip chip-loss" title="Jupiter found no route to sell this amount for USDC.">no route on Jupiter</span>`;
+  const cls = j.flagged ? "chip-loss" : "chip-neutral";
+  return `<span class="num text-ink">${usd(j.quote_usd)}</span>
+    <span class="chip ${cls}" title="How far our estimate is from Jupiter's live quote for the same amount.">we're ${signedPct(j.diff_pct)}</span>`;
+}
+
+export function flagList(flags: Flag[]): string {
+  if (!flags.length) return `<p class="text-sm text-muted">No risk flags from the checks we could run.</p>`;
+  return `<ul class="space-y-3">${flags
+    .map(
+      (f) => `<li class="flex gap-3">
+        <span class="chip chip-${f.severity} mt-0.5 shrink-0 self-start">${f.severity === "info" ? "note" : f.severity}</span>
+        <div class="min-w-0">
+          <p class="text-sm font-medium text-ink">${esc(f.title)}</p>
+          <p class="mt-0.5 text-sm text-muted">${esc(f.detail)}</p>
+          ${f.links.length ? `<p class="mt-1 text-xs">${f.links.map((l, i) => `<a class="link num" href="${esc(l)}" target="_blank" rel="noopener">tx ${i + 1}</a>`).join(" · ")}</p>` : ""}
+        </div>
+      </li>`,
+    )
+    .join("")}</ul>`;
+}
+
+const CHECK_NAMES: Record<string, string> = {
+  mint_authority: "Mint authority",
+  freeze_authority: "Freeze authority",
+  honeypot: "Honeypot",
+  developer_holding: "Developer share",
+  holder_concentration: "Holder concentration",
+  thin_liquidity: "Liquidity depth",
+  recent_trades: "Recent trades",
+  liquidity_removal: "Liquidity pulled (7d)",
+};
+
+export function checkGrid(checks: Record<string, CheckStatus>): string {
+  const rows = Object.entries(checks).map(([k, s]) => {
+    const mark =
+      s === "ok"
+        ? `<span class="text-fine">pass</span>`
+        : s === "flagged"
+          ? `<span class="loss">flagged</span>`
+          : `<span class="text-faint" title="CoinGecko has no data for this check on this token.">no data</span>`;
+    return `<div class="flex justify-between gap-4 border-b border-rule py-1.5 text-sm last:border-0">
+      <span class="text-muted">${CHECK_NAMES[k] ?? esc(k)}</span><span class="label">${mark}</span></div>`;
+  });
+  return `<div>${rows.join("")}</div>`;
+}
+
+const DUST_POOL_USD = 1_000;
+
+export function poolTable(all: PoolView[], shareLabel: string): string {
+  const pools = all.filter((p) => p.share_of_exit >= 0.005 || p.liquidity_usd >= DUST_POOL_USD);
+  const hidden = all.length - pools.length;
+  if (!pools.length) return "";
+  return `<div class="overflow-x-auto"><table class="w-full text-sm">
+    <thead><tr class="label text-left">
+      <th class="py-2 pr-4 font-normal">Pool</th>
+      <th class="py-2 pr-4 text-right font-normal">Liquidity</th>
+      <th class="py-2 pr-4 text-right font-normal">Fee</th>
+      <th class="py-2 pr-4 text-right font-normal">${esc(shareLabel)}</th>
+      <th class="py-2 font-normal">Model</th>
+    </tr></thead>
+    <tbody>${pools
+      .map(
+        (p) => `<tr class="border-t border-rule">
+        <td class="py-2 pr-4"><a class="link num" href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.dex)}</a></td>
+        <td class="num py-2 pr-4 text-right">${usd(p.liquidity_usd, { compact: true })}</td>
+        <td class="num py-2 pr-4 text-right" title="Fee source: ${esc(p.fee_source)}">${pct(p.fee_pct, 2)}</td>
+        <td class="num py-2 pr-4 text-right">${pct(p.share_of_exit * 100, 0)}</td>
+        <td class="py-2 text-muted">${p.model === "constant-product" ? "exact" : "approx."}${p.two_hop ? " · two-hop" : ""}</td>
+      </tr>`,
+      )
+      .join("")}</tbody></table>${hidden ? `<p class="mt-2 text-xs text-faint">${hidden} pools under ${usd(DUST_POOL_USD)} that take no share of the sell are hidden.</p>` : ""}</div>`;
+}
+
+export function skeleton(lines: string[]): string {
+  return lines.map((w) => `<div class="skeleton h-4 ${w}"></div>`).join("");
+}
+
+export function errorBox(message: string, retryLabel = "Try again"): string {
+  return `<div class="panel p-6" role="alert">
+    <p class="text-ink">${esc(message)}</p>
+    <button class="btn btn-ghost mt-4 px-4 py-2 text-sm" data-retry>${esc(retryLabel)}</button>
+  </div>`;
+}

@@ -1,21 +1,112 @@
 import "./style.css";
+import { ApiError, SOLANA_ADDRESS, api } from "./api";
+import { esc } from "./format";
+import { renderHome } from "./views/home";
+import { renderToken } from "./views/token";
+import { renderWallet } from "./views/wallet";
 
-const app = document.querySelector<HTMLElement>("#app")!;
+export type Cleanup = () => void;
 
-app.innerHTML = `
-  <h1 class="text-3xl font-semibold">TrueExit</h1>
-  <p class="mt-2 text-neutral-400">The price on screen is not what you get. See what you'd actually receive.</p>
-  <p id="status" class="mt-8 text-sm text-neutral-500">Checking API...</p>
-  <p class="mt-16 text-xs text-neutral-600">Data by CoinGecko. Not financial advice.</p>
-`;
+const root = document.querySelector<HTMLElement>("#app")!;
+let cleanup: Cleanup | null = null;
 
-const status = document.querySelector<HTMLElement>("#status")!;
+export function navigate(path: string, replace = false): void {
+  if (replace) history.replaceState(null, "", path);
+  else history.pushState(null, "", path);
+  render();
+}
 
-fetch("/api/health")
-  .then((r) => r.json())
-  .then((h: { status: string; coingecko_key_configured: boolean }) => {
-    status.textContent = `API: ${h.status}${h.coingecko_key_configured ? "" : " (COINGECKO_API_KEY missing)"}`;
-  })
-  .catch(() => {
-    status.textContent = "API unreachable";
+/** One input for both jobs: a wallet opens the exit report, a token opens the pre-trade check. */
+export function searchForm(opts: { large?: boolean; value?: string } = {}): string {
+  const size = opts.large ? "px-4 py-3.5 text-base" : "px-3 py-2 text-sm";
+  return `<form data-search class="flex w-full gap-2" novalidate>
+    <label class="sr-only" for="q">Solana wallet or token address</label>
+    <input id="q" name="q" class="input min-w-0 flex-1 ${size}" autocomplete="off" spellcheck="false"
+      placeholder="Wallet or token address" value="${esc(opts.value ?? "")}" />
+    <button class="btn btn-primary ${opts.large ? "px-6 text-base" : "px-4 text-sm"}" type="submit">Check</button>
+  </form>
+  <p data-search-error class="mt-2 hidden text-sm loss" role="alert"></p>`;
+}
+
+function bindSearch(scope: HTMLElement): void {
+  scope.querySelectorAll<HTMLFormElement>("form[data-search]").forEach((form) => {
+    const input = form.querySelector<HTMLInputElement>("input")!;
+    const button = form.querySelector<HTMLButtonElement>("button")!;
+    const error = form.parentElement!.querySelector<HTMLElement>("[data-search-error]")!;
+    const fail = (msg: string) => {
+      error.textContent = msg;
+      error.classList.remove("hidden");
+      input.setAttribute("aria-invalid", "true");
+    };
+    input.addEventListener("input", () => {
+      error.classList.add("hidden");
+      input.removeAttribute("aria-invalid");
+    });
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const q = input.value.trim();
+      if (!SOLANA_ADDRESS.test(q)) return fail("That isn't a Solana address. It should be 32–44 letters and digits.");
+      button.setAttribute("aria-busy", "true");
+      button.textContent = "Checking…";
+      try {
+        const r = await api.resolve(q);
+        navigate(r.kind === "token" ? `/token/${q}` : `/wallet/${q}`);
+      } catch (err) {
+        fail(err instanceof ApiError ? err.message : "Something went wrong. Try again.");
+        button.removeAttribute("aria-busy");
+        button.textContent = "Check";
+      }
+    });
   });
+}
+
+function shell(content: string, withSearch: boolean): string {
+  return `<div class="flex min-h-screen flex-col">
+    <header class="border-b border-rule">
+      <div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-6 gap-y-3 px-5 py-4 sm:px-8">
+        <a href="/" data-nav class="font-display text-lg font-semibold tracking-tight text-ink">TrueExit</a>
+        ${withSearch ? `<div class="w-full sm:w-auto sm:min-w-[26rem]">${searchForm()}</div>` : ""}
+      </div>
+    </header>
+    <main class="mx-auto w-full max-w-6xl flex-1 px-5 py-10 sm:px-8 sm:py-14">${content}</main>
+    <footer class="border-t border-rule">
+      <div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-5 py-5 text-xs text-muted sm:px-8">
+        <span>Market data by <a class="link" href="https://www.coingecko.com/en/api" target="_blank" rel="noopener">CoinGecko</a> · live quotes by <a class="link" href="https://jup.ag" target="_blank" rel="noopener">Jupiter</a></span>
+        <span>Estimates, not financial advice. We never touch your keys or trade for you.</span>
+      </div>
+    </footer>
+  </div>`;
+}
+
+function render(): void {
+  cleanup?.();
+  cleanup = null;
+  const path = location.pathname;
+  const wallet = path.match(/^\/wallet\/([1-9A-HJ-NP-Za-km-z]{32,44})\/?$/);
+  const token = path.match(/^\/token\/([1-9A-HJ-NP-Za-km-z]{32,44})\/?$/);
+
+  if (wallet || token) {
+    root.innerHTML = shell(`<div data-view></div>`, true);
+    const view = root.querySelector<HTMLElement>("[data-view]")!;
+    cleanup = wallet ? renderWallet(view, wallet[1]) : renderToken(view, token![1]);
+    document.title = wallet ? "Wallet exit report · TrueExit" : "Pre-trade check · TrueExit";
+  } else {
+    root.innerHTML = shell(`<div data-view></div>`, false);
+    const view = root.querySelector<HTMLElement>("[data-view]")!;
+    renderHome(view);
+    document.title = "TrueExit · What you'd actually get";
+    if (path !== "/") history.replaceState(null, "", "/");
+  }
+  bindSearch(root);
+  window.scrollTo(0, 0);
+}
+
+// Internal links navigate without a page load.
+document.addEventListener("click", (e) => {
+  const a = (e.target as HTMLElement).closest<HTMLAnchorElement>("a[data-nav]");
+  if (!a || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+  e.preventDefault();
+  navigate(a.getAttribute("href")!);
+});
+window.addEventListener("popstate", render);
+render();

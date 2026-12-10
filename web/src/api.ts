@@ -1,0 +1,209 @@
+// Types mirror backend/app/schemas.py.
+
+export type Confidence = "high" | "medium" | "low";
+export type CheckStatus = "ok" | "flagged" | "unavailable";
+
+export interface SellOutcome {
+  fraction: number;
+  amount: number;
+  paper_usd: number;
+  receive_usd: number;
+  receive_low_usd: number;
+  receive_high_usd: number;
+  loss_pct: number;
+}
+export interface CurvePoint {
+  sell_usd: number;
+  receive_usd: number;
+  loss_pct: number;
+}
+export interface MaxSell {
+  max_loss_pct: number;
+  sell_usd: number;
+  share_of_position: number | null;
+}
+export interface PoolView {
+  address: string;
+  dex: string;
+  liquidity_usd: number;
+  fee_pct: number;
+  fee_source: string;
+  model: "constant-product" | "concentrated (approximated)";
+  two_hop: boolean;
+  share_of_exit: number;
+  url: string;
+}
+export interface JupiterCheck {
+  quote_usd: number | null;
+  model_usd: number;
+  diff_pct: number | null;
+  flagged: boolean;
+}
+export interface Flag {
+  code: string;
+  severity: "high" | "medium" | "info";
+  title: string;
+  detail: string;
+  links: string[];
+}
+export interface PositionExit {
+  price_usd: number;
+  paper_usd: number;
+  sells: SellOutcome[];
+  curve: CurvePoint[];
+  max_sell: MaxSell[];
+  confidence: Confidence;
+  confidence_reasons: string[];
+  pools: PoolView[];
+  exit_liquidity_usd: number;
+}
+export interface Holding {
+  mint: string;
+  symbol: string;
+  name: string;
+  balance: number;
+  price_usd: number | null;
+  paper_usd: number;
+  status: "analysed" | "cash" | "no_route" | "error";
+  status_detail: string | null;
+  receive_usd: number;
+  receive_low_usd: number;
+  receive_high_usd: number;
+  loss_usd: number;
+  loss_pct: number;
+  exit: PositionExit | null;
+  jupiter: JupiterCheck | null;
+  flags: Flag[];
+  checks: Record<string, CheckStatus>;
+  solscan_url: string;
+}
+export interface ReportMeta {
+  generated_at: string;
+  duration_ms: number;
+  coingecko_calls: number;
+  coingecko_cache_hits: number;
+  jupiter_calls: number;
+  data_source: string;
+}
+export interface PortfolioReport {
+  wallet: string;
+  paper_usd: number;
+  receive_usd: number;
+  receive_low_usd: number;
+  receive_high_usd: number;
+  loss_usd: number;
+  loss_pct: number;
+  holding_you: string[];
+  holdings: Holding[];
+  skipped_count: number;
+  skipped_usd: number;
+  meta: ReportMeta;
+}
+export interface RoundTripPoint {
+  usd: number;
+  entry_loss_pct: number;
+  exit_loss_pct: number;
+  round_trip_pct: number;
+}
+export interface TradeCheck {
+  usd: number;
+  tokens: number;
+  value_usd: number;
+  entry_loss_pct: number;
+  sell_back_usd: number;
+  sell_back_low_usd: number;
+  sell_back_high_usd: number;
+  exit_loss_pct: number;
+  round_trip_pct: number;
+  confidence: Confidence;
+  confidence_reasons: string[];
+  max_buy: MaxSell[];
+  max_position: MaxSell[];
+  curve: RoundTripPoint[];
+}
+export interface JupiterRoundTrip {
+  buy_tokens: number | null;
+  sell_usd: number | null;
+  round_trip_pct: number | null;
+  model_round_trip_pct: number;
+  diff_pct: number | null;
+  flagged: boolean;
+}
+export interface TokenSummary {
+  mint: string;
+  symbol: string;
+  name: string;
+  decimals: number;
+  price_usd: number | null;
+  exit_liquidity_usd: number;
+  volume_24h_usd: number | null;
+  solscan_url: string;
+  geckoterminal_url: string;
+}
+export interface TradeCheckReport {
+  token: TokenSummary;
+  check: TradeCheck | null;
+  jupiter: JupiterRoundTrip | null;
+  pools: PoolView[];
+  flags: Flag[];
+  checks: Record<string, CheckStatus>;
+  meta: ReportMeta;
+}
+export interface SellQuote {
+  mint: string;
+  amount: number;
+  paper_usd: number;
+  receive_usd: number;
+  receive_low_usd: number;
+  receive_high_usd: number;
+  loss_pct: number;
+  confidence: Confidence;
+  jupiter: JupiterCheck | null;
+  meta: ReportMeta;
+}
+export interface Resolved {
+  address: string;
+  kind: "token" | "wallet";
+  symbol: string | null;
+}
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
+  let r: Response;
+  try {
+    r = await fetch(path, { signal });
+  } catch (e) {
+    if ((e as Error).name === "AbortError") throw e;
+    throw new ApiError(0, "Can't reach the TrueExit API. Check your connection and try again.");
+  }
+  if (!r.ok) {
+    let detail = `Request failed (${r.status}).`;
+    try {
+      const body = await r.json();
+      if (typeof body.detail === "string") detail = body.detail;
+    } catch {
+      /* non-JSON error body */
+    }
+    throw new ApiError(r.status, detail);
+  }
+  return r.json() as Promise<T>;
+}
+
+export const api = {
+  resolve: (address: string) => get<Resolved>(`/api/resolve/${encodeURIComponent(address)}`),
+  portfolio: (wallet: string) => get<PortfolioReport>(`/api/portfolio/${encodeURIComponent(wallet)}`),
+  check: (mint: string, usd: number, signal?: AbortSignal) =>
+    get<TradeCheckReport>(`/api/token/${encodeURIComponent(mint)}/check?usd=${usd}`, signal),
+  sell: (mint: string, amount: number, signal?: AbortSignal) =>
+    get<SellQuote>(`/api/token/${encodeURIComponent(mint)}/sell?amount=${amount}`, signal),
+};
+
+export const SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
