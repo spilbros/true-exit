@@ -1,6 +1,7 @@
 import "./style.css";
 import { ApiError, SOLANA_ADDRESS, api } from "./api";
 import { esc } from "./format";
+import { renderBlink } from "./views/blink";
 import { renderHome } from "./views/home";
 import { renderMethodology } from "./views/methodology";
 import { renderToken } from "./views/token";
@@ -89,12 +90,17 @@ function render(): void {
   const path = location.pathname;
   const wallet = path.match(/^\/wallet\/([1-9A-HJ-NP-Za-km-z]{32,44})\/?$/);
   const token = path.match(/^\/token\/([1-9A-HJ-NP-Za-km-z]{32,44})\/?$/);
+  const blink = path.match(/^\/blink\/([1-9A-HJ-NP-Za-km-z]{32,44})\/?$/);
 
   if (wallet || token) {
     root.innerHTML = shell(`<div data-view></div>`, true);
     const view = root.querySelector<HTMLElement>("[data-view]")!;
     cleanup = wallet ? renderWallet(view, wallet[1]) : renderToken(view, token![1]);
     document.title = wallet ? "Wallet exit report · TrueExit" : "Pre-trade check · TrueExit";
+  } else if (blink) {
+    root.innerHTML = shell(`<div data-view></div>`, true);
+    cleanup = renderBlink(root.querySelector<HTMLElement>("[data-view]")!, blink[1]);
+    document.title = "Blink · TrueExit";
   } else if (/^\/methodology\/?$/.test(path)) {
     root.innerHTML = shell(`<div data-view></div>`, true);
     cleanup = renderMethodology(root.querySelector<HTMLElement>("[data-view]")!);
