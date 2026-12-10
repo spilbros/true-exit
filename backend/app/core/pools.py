@@ -160,6 +160,13 @@ class BuiltPool:
         return p.quote_reserve / p.token_reserve * p.quote_price_usd if p.token_reserve else 0.0
 
 
+def _num(v: object) -> float | None:
+    try:
+        return float(v)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+
+
 def build_pools(detail: list[dict], mint: str) -> list[BuiltPool]:
     """Build anchored Pools from /pools/multi responses (with include_composition)."""
     out: list[BuiltPool] = []
@@ -170,12 +177,15 @@ def build_pools(detail: list[dict], mint: str) -> list[BuiltPool]:
         if dex in EXCLUDED_DEXES or a.get("base_token_balance") is None or not via:
             continue
         base_is_token = _token_id(p["relationships"], "base_token") == mint
-        tok_bal = float(a["base_token_balance"] if base_is_token else a["quote_token_balance"])
-        q_bal = float(a["quote_token_balance"] if base_is_token else a["base_token_balance"])
-        q_price = float(a["quote_token_price_usd"] if base_is_token else a["base_token_price_usd"])
-        tok_in_quote = float(
-            a["base_token_price_quote_token"] if base_is_token else a["quote_token_price_base_token"]
+        fields = (
+            ("base_token_balance", "quote_token_balance", "quote_token_price_usd", "base_token_price_quote_token")
+            if base_is_token else
+            ("quote_token_balance", "base_token_balance", "base_token_price_usd", "quote_token_price_base_token")
         )
+        values = [_num(a.get(f)) for f in fields]
+        if any(v is None for v in values):
+            continue  # e.g. a pair token CoinGecko can't price
+        tok_bal, q_bal, q_price, tok_in_quote = values
         fee, fee_src = pool_fee(a, dex)
         if dex == "pumpswap" and fee_src in ("dex default", "fallback"):
             fee, fee_src = pumpswap_fee(mint, via, tok_in_quote)

@@ -7,8 +7,10 @@ Pipeline (all data from CoinGecko):
   1. trending Solana pools -> small-cap tokens (liquidity $30k-2M)
   2. top holders of those tokens -> unlabeled, non-whale wallets
   3. wallet balances -> portfolios of $1k-50k with 3-15 meaningful holdings
-  4. cheap pre-score (position size vs token liquidity), then the full exit
-     model on the best candidates: how much of the portfolio is stuck
+  4. drop bot-like wallets (several tokens with the exact same balance)
+  5. cheap pre-score (position size vs token liquidity), then the real report
+     (the same code the site runs, with Jupiter and Solana RPC) on the best
+     candidates: how much is stuck, and whether Jupiter lands in our ranges
 
 Usage:
     python scripts/find_demo_wallet.py [--tokens 10] [--wallets 60] [--deep 6]
@@ -25,16 +27,18 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
 from app.clients.coingecko import CoinGeckoClient  # noqa: E402
-from app.config import coingecko_api_key  # noqa: E402
-from app.core.exit_model import Pool, optimal_split  # noqa: E402
-from app.core.pools import CASH_MINTS, QUOTE_MINTS  # noqa: E402
-from app.services.liquidity import load_exit_pools  # noqa: E402
+from app.clients.jupiter import JupiterClient  # noqa: E402
+from app.clients.solana_rpc import SolanaRPC  # noqa: E402
+from app.config import coingecko_api_key, solana_rpc_url  # noqa: E402
+from app.core.pools import QUOTE_MINTS  # noqa: E402
+from app.services.portfolio import build_report  # noqa: E402
 
 TOKEN_LIQ_RANGE = (30_000, 2_000_000)
 HOLDER_VALUE_RANGE = (200, 50_000)  # value of the trending token in the holder's wallet
 PORTFOLIO_RANGE = (1_000, 50_000)
 MEANINGFUL_HOLDING_USD = 50
 HOLDINGS_RANGE = (3, 15)
+SAME_BALANCE_SIG_DIGITS = 4  # balances equal to this many significant digits count as identical
 
 
 @dataclass
@@ -60,6 +64,12 @@ class Candidate:
     wallet: str
     total_usd: float
     holdings: list[Holding] = field(default_factory=list)
+
+    @property
+    def bot_like(self) -> bool:
+        """Several tokens held in exactly the same amount: a farming bot, not a trader."""
+        seen = [f"{h.balance:.{SAME_BALANCE_SIG_DIGITS}g}" for h in self.holdings if h.mint not in QUOTE_MINTS]
+        return len(seen) != len(set(seen))
 
     @property
     def pre_score(self) -> float:
@@ -132,63 +142,57 @@ async def candidate(cg: CoinGeckoClient, wallet: str) -> Candidate | None:
     return Candidate(wallet, total, holdings)
 
 
-async def run_exit_model(cg: CoinGeckoClient, cands: list[Candidate]) -> None:
-    prices = {h.mint: h.price_usd for c in cands for h in c.holdings if h.mint not in CASH_MINTS}
-    mints = list(prices)
-    loaded = await asyncio.gather(
-        *(load_exit_pools(cg, m, prices[m] or None) for m in mints), return_exceptions=True
+async def score(cg: CoinGeckoClient, jup: JupiterClient, rpc: SolanaRPC, c: Candidate) -> dict | None:
+    """Run the site's report on a candidate and summarise it."""
+    try:
+        r = await build_report(cg, jup, c.wallet, rpc=rpc)
+    except Exception as e:
+        print(f"  {c.wallet}: report failed ({type(e).__name__})")
+        return None
+    quoted = [h for h in r.holdings if h.status == "analysed" and h.jupiter and h.jupiter.quote_usd]
+    in_range = [h for h in quoted if h.receive_low_usd <= h.jupiter.quote_usd <= h.receive_high_usd]
+    statuses: dict[str, int] = {}
+    for h in r.holdings:
+        statuses[h.status] = statuses.get(h.status, 0) + 1
+    return {"wallet": c.wallet, "report": r, "quoted": len(quoted), "in_range": len(in_range), "statuses": statuses}
+
+
+def print_scored(s: dict) -> None:
+    r = s["report"]
+    print(f"\n{s['wallet']}  https://solscan.io/account/{s['wallet']}")
+    print(
+        f"  on paper ${r.paper_usd:,.0f} -> you'd get ${r.receive_usd:,.0f} "
+        f"[{r.receive_low_usd:,.0f}-{r.receive_high_usd:,.0f}]  lose {r.loss_pct:.1f}%  "
+        f"Jupiter in range {s['in_range']}/{s['quoted']}  {s['statuses']}"
     )
-    pools: dict[str, list[Pool]] = {
-        m: [b.pool for b in r] if not isinstance(r, BaseException) else [] for m, r in zip(mints, loaded)
-    }
-    for c in cands:
-        for h in c.holdings:
-            if h.mint in CASH_MINTS:
-                h.exit_usd = h.value_usd  # cash-like; selling SOL/stables is out of scope
-                continue
-            token_pools = pools.get(h.mint) or []
-            if not token_pools:
-                h.exit_usd, h.no_route = 0.0, True
-                continue
-            h.exit_usd = optimal_split(token_pools, h.balance).output_usd
-
-
-def report(cands: list[Candidate]) -> None:
-    cands.sort(key=lambda c: c.paper_usd - c.exit_usd, reverse=True)
-    for c in cands:
-        stuck = c.paper_usd - c.exit_usd
-        share = stuck / c.paper_usd * 100 if c.paper_usd else 0
-        print(f"\n{c.wallet}  https://solscan.io/account/{c.wallet}")
-        print(
-            f"  on paper ${c.paper_usd:,.0f}  ->  you'd get ${c.exit_usd:,.0f}  "
-            f"(lose ${stuck:,.0f}, {share:.1f}%)  holdings: {len(c.holdings)}"
-        )
-        for h in sorted(c.holdings, key=lambda h: h.value_usd - (h.exit_usd or 0), reverse=True)[:6]:
-            tag = "  NO ROUTE" if h.no_route else ""
-            loss = f"{h.loss_pct:6.1f}%" if h.loss_pct is not None else "   n/a"
-            print(f"    {h.symbol[:12]:12} ${h.value_usd:>10,.0f} -> ${h.exit_usd or 0:>10,.0f}  loss {loss}{tag}")
+    for h in sorted(r.holdings, key=lambda h: h.loss_usd, reverse=True)[:6]:
+        j = h.jupiter.quote_usd if h.jupiter and h.jupiter.quote_usd else None
+        jtxt = f"jup ${j:,.0f}" if j else "jup -"
+        print(f"    {h.symbol[:12]:12} {h.status:12} ${h.paper_usd:>9,.0f} -> ${h.receive_usd:>9,.0f}  {jtxt}")
 
 
 async def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--tokens", type=int, default=10, help="small-cap tokens to scan")
     ap.add_argument("--wallets", type=int, default=60, help="holder wallets to fetch balances for")
-    ap.add_argument("--deep", type=int, default=6, help="candidates to run the full exit model on")
+    ap.add_argument("--deep", type=int, default=6, help="candidates to run the full report on")
     args = ap.parse_args()
 
-    async with CoinGeckoClient(coingecko_api_key()) as cg:
+    async with CoinGeckoClient(coingecko_api_key()) as cg, JupiterClient() as jup, SolanaRPC(solana_rpc_url()) as rpc:
         mints = await small_cap_tokens(cg, args.tokens)
         print(f"small-cap tokens: {len(mints)}")
         wallets = await holder_wallets(cg, mints, args.wallets)
         print(f"holder wallets:   {len(wallets)}")
         cands = [c for c in await asyncio.gather(*(candidate(cg, w) for w in wallets)) if c]
-        print(f"matching profile: {len(cands)}")
+        bots = [c for c in cands if c.bot_like]
+        cands = [c for c in cands if not c.bot_like]
+        print(f"matching profile: {len(cands)} (+{len(bots)} bot-like dropped)")
         cands.sort(key=lambda c: c.pre_score, reverse=True)
-        deep = cands[: args.deep]
-        await run_exit_model(cg, deep)
-        report(deep)
-        print(f"\nCoinGecko calls: {cg.calls}")
-    print("Exit values from the TrueExit model (100% sell of each holding, optimal split across pools).")
+        scored = [s for s in [await score(cg, jup, rpc, c) for c in cands[: args.deep]] if s]
+        scored.sort(key=lambda s: s["report"].loss_usd, reverse=True)
+        for s in scored:
+            print_scored(s)
+        print(f"\nCoinGecko calls: {cg.calls}, Jupiter quotes: {jup.calls}, RPC calls: {rpc.calls}")
 
 
 if __name__ == "__main__":

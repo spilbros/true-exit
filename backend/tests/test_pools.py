@@ -154,3 +154,11 @@ def test_liquid_pair_token_counts_as_vetted_intermediate():
     assert via(None).unknown_via  # not looked up: treated as thin
     assert via(50_000).unknown_via
     assert via(5_000_000).two_hop and not via(5_000_000).unknown_via
+
+
+def test_build_pools_skips_pool_with_unpriced_pair_token():
+    # Seen live: a meme/meme pool where CoinGecko has no price for the pair token.
+    detail = [pool_json(MINT, MEME, "raydium", base_token_balance="100", quote_token_balance="100",
+                        base_token_price_usd="1", quote_token_price_usd=None,
+                        base_token_price_quote_token=None, quote_token_price_base_token=None)]
+    assert build_pools(detail, MINT) == []
