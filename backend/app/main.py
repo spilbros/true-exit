@@ -13,7 +13,8 @@ from fastapi import FastAPI, HTTPException, Path, Query
 from app.clients.cache import TTLCache
 from app.clients.coingecko import CoinGeckoClient
 from app.clients.jupiter import JupiterClient
-from app.config import coingecko_api_key, data_dir
+from app.clients.solana_rpc import SolanaRPC
+from app.config import coingecko_api_key, data_dir, solana_rpc_url
 from app.schemas import PortfolioReport, Resolved, SellQuote, TradeCheckReport
 from app.services import token as token_service
 from app.services.portfolio import build_report
@@ -51,8 +52,12 @@ def _check_address(address: str) -> None:
 async def _run(label: str, fn, *args):
     """Run a service call with per-request API clients, mapping upstream errors to HTTP."""
     try:
-        async with CoinGeckoClient(coingecko_api_key(), cache=state["cache"]) as cg, JupiterClient() as jup:
-            return await fn(cg, jup, *args)
+        async with (
+            CoinGeckoClient(coingecko_api_key(), cache=state["cache"]) as cg,
+            JupiterClient() as jup,
+            SolanaRPC(solana_rpc_url(), cache=state["cache"]) as rpc,
+        ):
+            return await fn(cg, jup, *args, rpc=rpc)
     except token_service.TokenNotFound as e:
         raise HTTPException(404, "CoinGecko does not know this token on Solana.") from e
     except httpx.HTTPStatusError as e:
@@ -66,7 +71,7 @@ async def _run(label: str, fn, *args):
 async def resolve(address: str = Path(description="Solana wallet or token mint address")) -> Resolved:
     """Tell a token mint from a wallet, so one input box can take either."""
     _check_address(address)
-    return await _run(f"resolve {address}", lambda cg, _jup: token_service.resolve(cg, address))
+    return await _run(f"resolve {address}", lambda cg, _jup, **_: token_service.resolve(cg, address))
 
 
 @app.get("/api/token/{mint}/check", response_model=TradeCheckReport)

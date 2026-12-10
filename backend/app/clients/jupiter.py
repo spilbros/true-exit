@@ -27,9 +27,10 @@ class JupiterClient:
     async def __aexit__(self, *exc: object) -> None:
         await self._http.aclose()
 
-    async def _out_amount(self, input_mint: str, output_mint: str, raw: int) -> int | None:
+    async def _quote(self, input_mint: str, output_mint: str, raw: int) -> tuple[int | None, str | None]:
+        """(outAmount, None) or (None, Jupiter's errorCode / a local reason)."""
         if raw <= 0:
-            return None
+            return None, "ZERO_AMOUNT"
         async with self._sem:
             self.calls += 1
             try:
@@ -38,11 +39,24 @@ class JupiterClient:
                     params={"inputMint": input_mint, "outputMint": output_mint, "amount": raw, "slippageBps": 50},
                 )
             except httpx.HTTPError:
-                return None
+                return None, "UNREACHABLE"
+        try:
+            body = r.json()
+        except ValueError:
+            body = {}
         if r.status_code != 200:
-            return None
-        out = r.json().get("outAmount")
-        return int(out) if out else None
+            return None, str(body.get("errorCode") or f"HTTP_{r.status_code}")
+        out = body.get("outAmount")
+        return (int(out), None) if out else (None, "NO_OUT_AMOUNT")
+
+    async def _out_amount(self, input_mint: str, output_mint: str, raw: int) -> int | None:
+        return (await self._quote(input_mint, output_mint, raw))[0]
+
+    async def sell_quote(self, mint: str, amount: float, decimals: int) -> tuple[float | None, str | None]:
+        """USDC for selling `amount` tokens and, when there is none, Jupiter's error code
+        (e.g. TOKEN_NOT_TRADABLE, NO_ROUTES_FOUND)."""
+        out, err = await self._quote(mint, USDC, int(amount * 10**decimals))
+        return (out / 10**USDC_DECIMALS if out else None), err
 
     async def sell_quote_usd(self, mint: str, amount: float, decimals: int) -> float | None:
         """USDC received for selling `amount` tokens, or None if Jupiter has no route."""

@@ -34,7 +34,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
 from app.clients.coingecko import NETWORK, CoinGeckoClient  # noqa: E402
-from app.config import coingecko_api_key, data_dir  # noqa: E402
+from app.clients.solana_rpc import SolanaRPC  # noqa: E402
+from app.config import coingecko_api_key, data_dir, solana_rpc_url  # noqa: E402
 from app.core.confidence import assess  # noqa: E402
 from app.core.exit_model import optimal_split, pool_output_usd  # noqa: E402
 from app.core.pools import CASH_MINTS, INTERMEDIATE_MINTS, USDC  # noqa: E402
@@ -142,10 +143,10 @@ async def jupiter_quote(
     return None, None, [], []
 
 
-async def measure(cg: CoinGeckoClient, http: httpx.AsyncClient, mint: str) -> list[Row]:
+async def measure(cg: CoinGeckoClient, http: httpx.AsyncClient, mint: str, rpc: SolanaRPC) -> list[Row]:
     token = await cg.token(mint)
     price = float(token["price_usd"]) if token.get("price_usd") else None
-    liq = await load_token_liquidity(cg, mint, price)
+    liq = await load_token_liquidity(cg, mint, price, rpc)
     if not liq.pools:
         return []
     snap = time.monotonic()
@@ -295,12 +296,16 @@ def summarise(rows: list[dict]) -> None:
 
 async def run(n_tokens: int, offset: int, out: Path) -> None:
     rows: list[dict] = []
-    async with CoinGeckoClient(coingecko_api_key()) as cg, httpx.AsyncClient(timeout=20) as http:
+    async with (
+        CoinGeckoClient(coingecko_api_key()) as cg,
+        httpx.AsyncClient(timeout=20) as http,
+        SolanaRPC(solana_rpc_url()) as rpc,
+    ):
         mints = await sample_tokens(cg, n_tokens, offset)
         print(f"sampled {len(mints)} tokens")
         for i, mint in enumerate(mints, 1):
             try:
-                rs = await measure(cg, http, mint)
+                rs = await measure(cg, http, mint, rpc)
             except Exception as e:  # one bad token must not end the run
                 print(f"[{i}/{len(mints)}] {mint} error: {type(e).__name__} {e}")
                 continue

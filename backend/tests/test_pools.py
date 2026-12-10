@@ -38,16 +38,26 @@ def built(token: float, quote: float, quote_usd: float = 1.0, concentrated: bool
     return BuiltPool(Pool(addr, "raydium", token, quote, quote_usd, 0.0025, concentrated), "dex default", USDC)
 
 
-def test_exit_side_accepts_quote_and_intermediate_tokens_on_either_side():
+def test_exit_side_accepts_any_pair_token_on_either_side():
     assert exit_side(pool_json(MINT, SOL), MINT) == SOL
     assert exit_side(pool_json(USDC, MINT), MINT) == USDC
     assert exit_side(pool_json(MINT, PUMP), MINT) == PUMP
-    assert exit_side(pool_json(MEME, MINT), MINT) is None  # meme/meme pair is not an exit
+    assert exit_side(pool_json(MEME, MINT), MINT) == MEME  # routers sell through meme/meme pairs too
+    assert exit_side(pool_json(MEME, SOL), MINT) is None  # pool without the token
+
+
+def test_route_kind_follows_the_pair_token():
+    def via(mint):
+        return BuiltPool(Pool("p", "raydium", 1, 1, 1.0, 0.0025), "dex default", mint)
+    assert not via(SOL).two_hop and not via(SOL).unknown_via
+    assert via(PUMP).two_hop and not via(PUMP).unknown_via  # vetted intermediate
+    assert via(MEME).two_hop and via(MEME).unknown_via
 
 
 def test_exit_pool_addresses_filters_and_limits():
     listing = [pool_json(MINT, SOL, address="a"), pool_json(MEME, MINT, address="b"), pool_json(MINT, USDC, address="c")]
-    assert exit_pool_addresses(listing, MINT) == ["a", "c"]
+    listing.append(pool_json(MEME, SOL, address="d"))  # doesn't trade the token
+    assert exit_pool_addresses(listing, MINT) == ["a", "b", "c"]
     assert exit_pool_addresses(listing, MINT, limit=1) == ["a"]
 
 
@@ -136,3 +146,11 @@ PUMP_MINT = "NV2RYH954cTJ3ckFUpvfqaQXU4ARqqDH3562nFSpump"
 def test_pumpswap_fee(mint, quote, price_in_quote, expected):
     fee, src = pumpswap_fee(mint, quote, price_in_quote)
     assert (round(fee, 6), src) == expected
+
+
+def test_liquid_pair_token_counts_as_vetted_intermediate():
+    def via(liq):
+        return BuiltPool(Pool("p", "raydium", 1, 1, 1.0, 0.0025), "dex default", MEME, via_liquidity_usd=liq)
+    assert via(None).unknown_via  # not looked up: treated as thin
+    assert via(50_000).unknown_via
+    assert via(5_000_000).two_hop and not via(5_000_000).unknown_via

@@ -64,7 +64,7 @@ export interface Holding {
   balance: number;
   price_usd: number | null;
   paper_usd: number;
-  status: "analysed" | "cash" | "no_route" | "error";
+  status: "analysed" | "jupiter_only" | "not_tradable" | "cash" | "no_route" | "error";
   status_detail: string | null;
   receive_usd: number;
   receive_low_usd: number;

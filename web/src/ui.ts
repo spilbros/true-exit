@@ -9,9 +9,9 @@ export function jupiterSwapUrl(side: "buy" | "sell", mint: string): string {
 }
 
 const CONFIDENCE_TEXT: Record<Confidence, string> = {
-  high: "Exact formula for these pools. Typically within ±1% of Jupiter.",
+  high: "Exact formula for these pools. Median gap to Jupiter under 1%; the range covers price lag.",
   medium: "Part of the route is approximated (concentrated liquidity or an intermediate token). Shown as a range.",
-  low: "Inputs are stale (no current price or no trades today). Treat as a rough range.",
+  low: "Inputs are unreliable (stale price, no trades today, or a sale bigger than the pools we see). Treat as a rough range.",
 };
 
 export function confidenceChip(c: Confidence, reasons: string[] = [], compact = false): string {
@@ -57,6 +57,7 @@ const CHECK_NAMES: Record<string, string> = {
   thin_liquidity: "Liquidity depth",
   recent_trades: "Recent trades",
   liquidity_removal: "Liquidity pulled (7d)",
+  transfer_fee: "Transfer fee",
 };
 
 export function checkGrid(checks: Record<string, CheckStatus>): string {

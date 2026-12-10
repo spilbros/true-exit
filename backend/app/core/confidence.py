@@ -43,6 +43,10 @@ CONCENTRATED_DEPTH_SLOPE = 1.5  # extra upside per unit of size / liquidity
 # Jupiter can reach (seen 2-400x off), so the upper end is left at the paper value.
 OVERSIZED_RATIO = 1.0
 BAND_TWO_HOP = (-0.05, 0.12)
+# Through a thin pair token outside the vetted list (e.g. si.gov -> SI -> USDC,
+# see BuiltPool.unknown_via): the second hop's depth is unknown and Jupiter paid 0-19% less than the model on the
+# tokens we measured (10 Dec 2026), never more.
+BAND_UNKNOWN_VIA = (-0.25, 0.03)
 BAND_LOW = (-0.25, 0.25)  # stale price or no volume: the inputs themselves are unreliable
 
 # Share of the returned USD routed through approximated pools above which the
@@ -66,6 +70,8 @@ def band(b: BuiltPool, size_to_liquidity: float) -> tuple[float, float]:
     the token's pools.
     """
     lo, hi = BAND_PRICE
+    if b.unknown_via:
+        return min(lo, BAND_UNKNOWN_VIA[0]), max(hi, BAND_UNKNOWN_VIA[1])
     if b.two_hop:
         return min(lo, BAND_TWO_HOP[0]), max(hi, BAND_TWO_HOP[1])
     if b.pool.concentrated:
@@ -108,7 +114,9 @@ def assess(
         lo, hi = min(lo, BAND_LOW[0]), max(hi, BAND_LOW[1])
     elif approx > APPROX_SHARE_MEDIUM:
         confidence = "medium"
-        if any(b.two_hop for b, o in zip(pools, outs) if o > 0):
+        if any(b.unknown_via for b, o in zip(pools, outs) if o > 0):
+            reasons.append("Part of the sell goes through another small token whose own liquidity we don't model.")
+        elif any(b.two_hop for b, o in zip(pools, outs) if o > 0):
             reasons.append("Part of the sell goes through an intermediate token (two-hop route).")
         if any(b.pool.concentrated for b, o in zip(pools, outs) if o > 0):
             reasons.append("Part of the sell goes through concentrated-liquidity pools, which are approximated.")

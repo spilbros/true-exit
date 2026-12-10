@@ -12,6 +12,7 @@ import httpx
 
 from app.clients.coingecko import CoinGeckoClient, NotTracked
 from app.clients.jupiter import JupiterClient
+from app.clients.solana_rpc import SolanaRPC
 from app.core import confidence, risk
 from app.core.exit_model import loss_pct, optimal_split
 from app.core.position import pool_views
@@ -31,6 +32,7 @@ from app.services.liquidity import TokenLiquidity, load_token_liquidity
 log = logging.getLogger(__name__)
 
 JUPITER_FLAG_DIFF_PCT = 20.0
+JUPITER_NOT_TRADABLE = "TOKEN_NOT_TRADABLE"  # Jupiter's errorCode for tokens it blocks
 LIQUIDITY_EVENT_POOLS = 3  # largest tracked (pumpswap) pools checked per token
 TRACKED_EVENT_DEXES = frozenset({"pumpswap"})  # Solana DEXes CoinGecko has liquidity events for
 SOLSCAN_TOKEN = "https://solscan.io/token/"
@@ -73,12 +75,13 @@ async def _events(cg: CoinGeckoClient, pool: str) -> list[dict] | None:
 
 
 async def load_context(
-    cg: CoinGeckoClient, mint: str, price_usd: float | None, wallet: str | None, now: datetime
+    cg: CoinGeckoClient, mint: str, price_usd: float | None, wallet: str | None, now: datetime,
+    rpc: SolanaRPC | None = None,
 ) -> TokenContext:
     """Pools and risk flags for a token. Raises if pool data cannot be loaded;
     missing risk data only marks the affected checks unavailable."""
     liq, info, holders = await asyncio.gather(
-        load_token_liquidity(cg, mint, price_usd),
+        load_token_liquidity(cg, mint, price_usd, rpc),
         cg.token_info(mint),
         cg.top_holders(mint),
         return_exceptions=True,
@@ -101,6 +104,8 @@ async def load_context(
         },
         tracked_liquidity_usd=sum(bp.pool.liquidity_usd for bp in tracked),
         now=now,
+        transfer_fee_bps=liq.transfer_fee.bps if liq.transfer_fee else None,
+        transfer_fee_adjustable=bool(liq.transfer_fee and liq.transfer_fee.adjustable),
     )
     return TokenContext(liq, report)
 
@@ -124,7 +129,7 @@ def _meta(cg: CoinGeckoClient, jup: JupiterClient, started: float, now: datetime
     )
 
 
-async def resolve(cg: CoinGeckoClient, address: str) -> Resolved:
+async def resolve(cg: CoinGeckoClient, address: str, **_: object) -> Resolved:
     """Is the address a token CoinGecko knows, or (otherwise) a wallet?"""
     try:
         t = await token_attrs(cg, address)
@@ -133,12 +138,14 @@ async def resolve(cg: CoinGeckoClient, address: str) -> Resolved:
     return Resolved(address=address, kind="token", symbol=t.get("symbol"))
 
 
-async def trade_check(cg: CoinGeckoClient, jup: JupiterClient, mint: str, usd: float) -> TradeCheckReport:
+async def trade_check(
+    cg: CoinGeckoClient, jup: JupiterClient, mint: str, usd: float, rpc: SolanaRPC | None = None
+) -> TradeCheckReport:
     started, now = time.monotonic(), datetime.now(timezone.utc)
     t = await token_attrs(cg, mint)
     price = _f(t.get("price_usd"))
     decimals = int(t.get("decimals") or 0)
-    ctx = await load_context(cg, mint, price, None, now)
+    ctx = await load_context(cg, mint, price, None, now, rpc)
     pools = ctx.liquidity.pools
     check = analyse_trade(pools, usd, has_market_price=price is not None, volume_24h_usd=ctx.liquidity.volume_24h_usd)
 
@@ -170,12 +177,14 @@ async def trade_check(cg: CoinGeckoClient, jup: JupiterClient, mint: str, usd: f
     )
 
 
-async def sell_quote(cg: CoinGeckoClient, jup: JupiterClient, mint: str, amount: float) -> SellQuote | None:
+async def sell_quote(
+    cg: CoinGeckoClient, jup: JupiterClient, mint: str, amount: float, rpc: SolanaRPC | None = None
+) -> SellQuote | None:
     """Model estimate and Jupiter quote for selling `amount` tokens (the sell-size slider)."""
     started, now = time.monotonic(), datetime.now(timezone.utc)
     t = await token_attrs(cg, mint)
     price = _f(t.get("price_usd"))
-    liq = await load_token_liquidity(cg, mint, price)
+    liq = await load_token_liquidity(cg, mint, price, rpc)
     if not liq.pools or amount <= 0:
         return None
     ref = liq.pools[0].spot_price_usd

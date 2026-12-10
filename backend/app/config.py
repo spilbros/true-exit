@@ -24,6 +24,11 @@ def coingecko_api_key() -> str:
     return key
 
 
+def solana_rpc_url() -> str:
+    """$SOLANA_RPC_URL, or the public mainnet endpoint (rate limited, fine for our call volume)."""
+    return os.environ.get("SOLANA_RPC_URL") or _from_dotenv("SOLANA_RPC_URL") or "https://api.mainnet-beta.solana.com"
+
+
 def data_dir() -> Path:
     """Where the SQLite cache lives: $DATA_DIR (set in the Docker image) or ./data in the repo."""
     return Path(os.environ.get("DATA_DIR") or Path(__file__).resolve().parents[2] / "data")

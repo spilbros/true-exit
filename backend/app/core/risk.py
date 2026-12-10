@@ -88,6 +88,26 @@ def authority_flags(info: dict | None, report: RiskReport) -> None:
         ) if dev >= DEV_HOLDING_MEDIUM_PCT else None)
 
 
+TRANSFER_FEE_MEDIUM_BPS = 100  # 1% or more kept from every transfer
+
+
+def transfer_fee_flags(bps: int | None, adjustable: bool, report: RiskReport) -> None:
+    """Token-2022 transfer fee, read on-chain from the mint account."""
+    if bps is None:
+        report.checks["transfer_fee"] = "unavailable"
+        return
+    if bps <= 0:
+        report._record("transfer_fee", None)
+        return
+    severity: Severity = "medium" if bps >= TRANSFER_FEE_MEDIUM_BPS else "info"
+    report._record("transfer_fee", RiskFlag(
+        "transfer_fee", severity, f"Every transfer costs {bps / 100:g}%",
+        f"The token keeps {bps / 100:g}% of every transfer, including your sale; it is included "
+        "in the figures above."
+        + (" Its issuer can change the rate." if adjustable else ""),
+    ))
+
+
 def holder_flags(holders: list[dict] | None, wallet: str | None, report: RiskReport) -> None:
     """Concentration among the largest unlabeled holders.
 
@@ -197,12 +217,15 @@ def assess(
     events_by_pool: dict[str, list[dict] | None],
     tracked_liquidity_usd: float,
     now: datetime,
+    transfer_fee_bps: int | None = None,
+    transfer_fee_adjustable: bool = False,
 ) -> RiskReport:
     report = RiskReport()
     authority_flags(info, report)
     holder_flags(holders, wallet, report)
     liquidity_flags(exit_liquidity_usd, has_market_price, report)
     liquidity_removal_flags(events_by_pool, tracked_liquidity_usd, now, report)
+    transfer_fee_flags(transfer_fee_bps, transfer_fee_adjustable, report)
     order = {"high": 0, "medium": 1, "info": 2}
     report.flags.sort(key=lambda f: order[f.severity])
     return report

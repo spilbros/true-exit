@@ -9,10 +9,12 @@ from datetime import datetime, timezone
 
 from app.clients.coingecko import CoinGeckoClient
 from app.clients.jupiter import JupiterClient
+from app.clients.solana_rpc import SolanaRPC
+from app.core.confidence import BAND_LOW
 from app.core.pools import CASH_MINTS
 from app.core.position import analyse_position
 from app.schemas import Holding, JupiterCheck, PortfolioReport, ReportMeta
-from app.services.token import JUPITER_FLAG_DIFF_PCT, SOLSCAN_TOKEN, load_context
+from app.services.token import JUPITER_FLAG_DIFF_PCT, JUPITER_NOT_TRADABLE, SOLSCAN_TOKEN, load_context
 
 log = logging.getLogger(__name__)
 
@@ -30,11 +32,13 @@ def _f(v: object) -> float | None:
 
 
 async def analyse_holding(
-    cg: CoinGeckoClient, jup: JupiterClient, b: dict, wallet: str | None, now: datetime
+    cg: CoinGeckoClient, jup: JupiterClient, b: dict, wallet: str | None, now: datetime,
+    rpc: SolanaRPC | None = None,
 ) -> Holding:
     mint, balance = b["address"], float(b["balance"])
     price = _f(b.get("price_usd"))
     paper = _f(b.get("value_usd")) or 0.0
+    decimals = int(b.get("decimals") or 0)
     base = dict(
         mint=mint, symbol=b.get("symbol") or "?", name=b.get("name") or "", balance=balance,
         price_usd=price, paper_usd=paper, solscan_url=SOLSCAN_TOKEN + mint,
@@ -54,7 +58,9 @@ async def analyse_holding(
         price, paper = fresh, balance * fresh
         base.update(price_usd=price, paper_usd=paper)
     try:
-        ctx = await load_context(cg, mint, price, wallet, now)
+        ctx, (quote, quote_error) = await asyncio.gather(
+            load_context(cg, mint, price, wallet, now, rpc), jup.sell_quote(mint, balance, decimals)
+        )
     except Exception as e:  # one broken token must not sink the whole report
         log.warning("token %s failed: %r", mint, e)
         return Holding(
@@ -65,17 +71,49 @@ async def analyse_holding(
         ctx.liquidity.pools, balance, has_market_price=price is not None, volume_24h_usd=ctx.liquidity.volume_24h_usd
     )
     flags, report = ctx.flags, ctx.risk
+    unsellable = dict(receive_usd=0.0, receive_low_usd=0.0, receive_high_usd=0.0,
+                      loss_usd=paper, loss_pct=100.0 if paper else 0.0, flags=flags, checks=report.checks)
+
+    if quote_error == JUPITER_NOT_TRADABLE:
+        # Jupiter blocks some tokens outright (its own lists; nothing on-chain shows it).
+        # Pools may exist, but the standard way to sell is closed, so we count nothing.
+        pools_note = (
+            f" Its pools would pay about ${pos.sells[-1].receive_usd:,.0f} if you can trade with them directly."
+            if pos else ""
+        )
+        return Holding(
+            **base, status="not_tradable",
+            status_detail="Jupiter, Solana's main swap router, refuses to trade this token." + pools_note,
+            jupiter=JupiterCheck(quote_usd=None, model_usd=pos.sells[-1].receive_usd if pos else 0.0,
+                                 diff_pct=None, flagged=True),
+            **unsellable,
+        )
 
     if pos is None:
+        # No pool we model can buy it, but Jupiter may still route it. Never call a
+        # position unsellable when it isn't.
+        if quote and quote > 0:
+            return Holding(
+                **base, status="jupiter_only",
+                status_detail=(
+                    "None of the pools we model can buy this token, but Jupiter found a route "
+                    "(usually through another token). The figure is Jupiter's live quote; "
+                    "we can't estimate a smaller sale or a range."
+                ),
+                receive_usd=quote,
+                receive_low_usd=quote * (1 + BAND_LOW[0]),
+                receive_high_usd=min(quote * (1 + BAND_LOW[1]), max(paper, quote)),
+                loss_usd=paper - quote, loss_pct=(1 - quote / paper) * 100 if paper else 0.0,
+                jupiter=JupiterCheck(quote_usd=quote, model_usd=0.0, diff_pct=None, flagged=True),
+                flags=flags, checks=report.checks,
+            )
         return Holding(
             **base, status="no_route",
             status_detail="No pool on Solana can buy this token from you for SOL or stablecoins.",
-            receive_usd=0.0, receive_low_usd=0.0, receive_high_usd=0.0,
-            loss_usd=paper, loss_pct=100.0 if paper else 0.0, flags=flags, checks=report.checks,
+            **unsellable,
         )
 
     full = pos.sells[-1]
-    quote = await jup.sell_quote_usd(mint, balance, int(b.get("decimals") or 0))
     diff = (full.receive_usd / quote - 1) * 100 if quote else None
     jupiter = JupiterCheck(
         quote_usd=quote, model_usd=full.receive_usd, diff_pct=diff,
@@ -92,7 +130,9 @@ async def analyse_holding(
     )
 
 
-async def build_report(cg: CoinGeckoClient, jup: JupiterClient, wallet: str) -> PortfolioReport:
+async def build_report(
+    cg: CoinGeckoClient, jup: JupiterClient, wallet: str, rpc: SolanaRPC | None = None
+) -> PortfolioReport:
     started = time.monotonic()
     now = datetime.now(timezone.utc)
     bal = await cg.wallet_balances(wallet)
@@ -106,14 +146,14 @@ async def build_report(cg: CoinGeckoClient, jup: JupiterClient, wallet: str) -> 
     # The wallet endpoint returns one page sorted by value; holdings past it are dust.
     total_holdings = int(bal.get("total_holdings") or len(balances))
 
-    holdings = await asyncio.gather(*(analyse_holding(cg, jup, b, wallet, now) for b in cash + tokens))
+    holdings = await asyncio.gather(*(analyse_holding(cg, jup, b, wallet, now, rpc) for b in cash + tokens))
     holdings = sorted(holdings, key=lambda h: h.paper_usd, reverse=True)
 
     counted = [h for h in holdings if h.status != "error"]
     paper = sum(h.paper_usd for h in counted)
     receive = sum(h.receive_usd for h in counted)
     worst = sorted(
-        (h for h in counted if h.status in ("analysed", "no_route") and h.loss_pct >= HOLDING_YOU_MIN_LOSS_PCT),
+        (h for h in counted if h.status in ("analysed", "jupiter_only", "not_tradable", "no_route") and h.loss_pct >= HOLDING_YOU_MIN_LOSS_PCT),
         key=lambda h: h.loss_usd, reverse=True,
     )
     return PortfolioReport(

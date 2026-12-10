@@ -20,7 +20,8 @@ CASH_MINTS = frozenset({SOL, NATIVE_SOL, USDC, USDT})
 # Liquid tokens many small caps are paired against instead of SOL/USDC (e.g. new
 # pump.fun coins trade against PUMP). Selling through them is a two-hop route; the
 # second hop is not modelled, so such pools lower confidence. Mints verified via
-# CoinGecko; each had $3M+ of DEX liquidity when added.
+# CoinGecko; each had $3M+ of DEX liquidity when added. Pools paired with any other
+# token are used too, with a wider error band (BuiltPool.unknown_via).
 INTERMEDIATE_MINTS = frozenset({
     "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn",  # PUMP
     "USD1ttGY1N17NEEHLmELoaybftRBUSErhqYiQzvEmuB",  # USD1
@@ -28,6 +29,11 @@ INTERMEDIATE_MINTS = frozenset({
     "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn",  # JitoSOL
 })
 EXIT_MINTS = QUOTE_MINTS | INTERMEDIATE_MINTS
+# A pair token with this much DEX liquidity of its own is treated like a vetted
+# intermediate: the second hop is not where the cost is.
+LIQUID_VIA_USD = 1_000_000
+# How many distinct pair tokens per token we look up (one CoinGecko call each).
+VIA_LOOKUPS = 5
 
 # Pool prices in CoinGecko snapshots lag the market. A pool within this factor of
 # the market price is live: we keep its depth and re-centre it on the market price.
@@ -58,12 +64,19 @@ def _token_id(rel: dict, side: str) -> str:
 
 
 def exit_side(pool: dict, mint: str) -> str | None:
-    """The mint the token can be sold into in this pool (see EXIT_MINTS), or None."""
+    """The mint the token can be sold into in this pool, or None.
+
+    Any pair token counts: small caps are often paired with another small token
+    of the same family (seen: si.gov / SI, Rari / RACE) and routers sell through
+    it. Pools whose pair token CoinGecko can't price drop out later (no USD value).
+    """
     rel = pool["relationships"]
     base, quote = _token_id(rel, "base_token"), _token_id(rel, "quote_token")
-    if base == mint and quote in EXIT_MINTS:
+    if base == quote:
+        return None
+    if base == mint:
         return quote
-    if quote == mint and base in EXIT_MINTS:
+    if quote == mint:
         return base
     return None
 
@@ -128,10 +141,18 @@ class BuiltPool:
     fee_source: str
     via: str  # mint received from this pool: SOL/USDC/USDT, or an intermediate
     price_drift: float = 0.0  # reported pool price / market price - 1, before re-centring
+    via_liquidity_usd: float | None = None  # pair token's own DEX liquidity, when looked up
 
     @property
     def two_hop(self) -> bool:
-        return self.via in INTERMEDIATE_MINTS
+        """Sold into something other than SOL/USDC/USDT: a second swap is needed."""
+        return self.via not in QUOTE_MINTS
+
+    @property
+    def unknown_via(self) -> bool:
+        """Second hop through a thin or unchecked token (outside the vetted list and
+        under LIQUID_VIA_USD of its own liquidity): its depth is unknown."""
+        return self.via not in EXIT_MINTS and (self.via_liquidity_usd or 0.0) < LIQUID_VIA_USD
 
     @property
     def spot_price_usd(self) -> float:

@@ -195,6 +195,10 @@ function row(h: Holding): string {
         ? `<span class="chip chip-warn">no data</span>`
         : h.status === "no_route"
           ? `<span class="chip chip-loss">can't sell</span>`
+          : h.status === "not_tradable"
+            ? `<span class="chip chip-loss" title="Jupiter refuses to trade this token">blocked</span>`
+          : h.status === "jupiter_only"
+            ? `<span class="chip chip-warn" title="Only Jupiter found a route; the figure is its live quote">Jupiter quote</span>`
           : `${confidenceChip(h.exit!.confidence, [], true)}${flagCount ? ` <span class="chip chip-${h.flags[0].severity === "high" ? "high" : "medium"}">${flagCount} flag${flagCount > 1 ? "s" : ""}</span>` : ""}`;
   const inner = `
     <span class="flex min-w-0 items-baseline gap-2">
@@ -219,6 +223,7 @@ function detail(h: Holding): string {
     return `<div class="space-y-5 px-3 pb-8 pt-2">
       ${links}
       <p class="text-ink">${esc(h.status_detail ?? "No exit data for this token.")}</p>
+      ${h.status === "jupiter_only" ? `<p><a class="btn btn-ghost" href="${esc(jupiterSwapUrl("sell", h.mint))}" target="_blank" rel="noopener">Sell on Jupiter ↗</a></p>` : ""}
       ${h.flags.length ? flagList(h.flags) : ""}
     </div>`;
   }

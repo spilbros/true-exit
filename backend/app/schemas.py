@@ -79,7 +79,7 @@ class Holding(BaseModel):
     balance: float
     price_usd: float | None
     paper_usd: float
-    status: Literal["analysed", "cash", "no_route", "error"]
+    status: Literal["analysed", "jupiter_only", "not_tradable", "cash", "no_route", "error"]
     status_detail: str | None = None
     receive_usd: float  # selling 100%
     receive_low_usd: float
