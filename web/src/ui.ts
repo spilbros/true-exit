@@ -5,7 +5,9 @@ const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 
 /** jup.ag swap page for a pair. The user signs the swap themselves; we never execute. */
 export function jupiterSwapUrl(side: "buy" | "sell", mint: string): string {
-  return side === "sell" ? `https://jup.ag/swap/${mint}-${USDC}` : `https://jup.ag/swap/${USDC}-${mint}`;
+  // Query form verified on jup.ag (10 Dec 2026); the /swap/<a>-<b> path form falls back to USDC -> SOL.
+  const [sell, buy] = side === "sell" ? [mint, USDC] : [USDC, mint];
+  return `https://jup.ag/swap?sell=${sell}&buy=${buy}`;
 }
 
 const CONFIDENCE_TEXT: Record<Confidence, string> = {

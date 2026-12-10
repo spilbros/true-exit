@@ -155,8 +155,8 @@ function reportView(r: PortfolioReport): string {
         <dd class="num mt-1 text-xl text-ink">${rangeText(r.receive_low_usd, r.receive_high_usd)}</dd>
       </div>
       <div class="border-t border-rule py-4 sm:border-t-0 sm:pl-6">
-        <dt class="label" title="Sum of Jupiter's live quotes for selling each analysed position in full, on its own.">Jupiter's live quotes</dt>
-        <dd class="num mt-1 text-xl text-ink">${jupTotal ? `${usd(jupTotal)} <span class="text-base text-muted">(we're ${signedPct(jupDiff)})</span>` : "—"}</dd>
+        <dt class="label" title="Jupiter's live quote for selling each of these positions in full, summed, next to our estimate for the same positions. Cash and blocked tokens are left out.">Jupiter, same ${analysed.length} ${analysed.length === 1 ? "token" : "tokens"}</dt>
+        <dd class="num mt-1 text-xl text-ink">${jupTotal ? `${usd(jupTotal)} <span class="text-base text-muted">vs our ${usd(modelTotal)} (${signedPct(jupDiff)})</span>` : "—"}</dd>
       </div>
     </dl>
     ${

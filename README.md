@@ -1,43 +1,126 @@
 # TrueExit
 
-**See what your Solana bags are really worth — before you sell.**
+**The price on screen isn't what you get.**
 
-> Don't be someone's exit liquidity.
+Small Solana tokens trade in thin pools. Your wallet shows what your tokens are worth on paper, but selling a real position pushes the price down on the way out. TrueExit reads every pool a token trades in and shows what you would actually receive, before you sell and before you buy. Every estimate is checked against a live Jupiter quote, and our accuracy is published.
 
-Your wallet shows the *paper* value of your tokens. TrueExit shows what you'd actually get if you sold — based on real DEX liquidity across every pool — and how much you can sell before the price collapses.
+**Live: https://trueexit.bucovskij.xyz** · [Methodology & accuracy](https://trueexit.bucovskij.xyz/methodology) · [Blink](https://trueexit.bucovskij.xyz/blink/NV2RYH954cTJ3ckFUpvfqaQXU4ARqqDH3562nFSpump)
 
-> Status: work in progress, built for the [CoinGecko x Superteam Long Tail hackathon](https://superteam.fun/earn/listing/long-tail-trading-and-financial-markets-with-coingecko-data) (Trading & Financial Markets track).
+Built for the [CoinGecko x Superteam hackathon](https://superteam.fun/earn/listing/long-tail-trading-and-financial-markets-with-coingecko-data), Long Tail: Trading & Financial Markets track.
 
-## Features
+![Wallet exit report](docs/screenshots/wallet.png)
 
-- **Portfolio Exit Report** — paper value vs. real exit value for every token in a wallet, exit curve, max sellable amount at 1/3/5% loss, risk flags.
-- **Pre-Trade Check** — entry and round-trip cost before you buy, with a shareable link and a Solana Blink.
-- **Accuracy page** — our exit estimates checked against live Jupiter quotes, error stats published.
+## What it does
 
-## Quick start
+**Wallet exit report.** Paste a wallet. For every token: what it's worth on paper, what you'd get selling all of it today, and how much you'd lose. Open a row for a sell-size slider, the loss curve, the largest sell that stays within a 1%, 3% or 5% loss, the pools behind the estimate, and risk flags. The headline answers one question: *on paper $42k, you'd actually walk away with $31k*, and which positions are holding you in.
 
-```bash
-git clone https://github.com/<your-user>/true-exit.git
-cd true-exit
-cp .env.example .env        # add your COINGECKO_API_KEY
-docker compose up -d
-```
+**Pre-trade check.** Paste a token and a size. See what the buy costs going in, what you'd get back selling straight away (the round trip), and the largest buy and position you could still exit cheaply. Shareable link, and a button to the same trade on Jupiter, which you sign yourself.
 
-Open http://localhost:8080.
+**Solana Blink.** The pre-trade check as a blink: a link that wallets open as a card with buttons. Pick a size and the result appears in the card. Read-only: no wallet connection, no transaction.
+
+**Methodology & accuracy.** A public page with the formulas, data sources and limits, and the results of selling the same amounts through our model and through Jupiter.
+
+| | |
+|---|---|
+| ![Position detail](docs/screenshots/wallet-token.png) | ![Pre-trade check](docs/screenshots/pretrade.png) |
+| ![Accuracy](docs/screenshots/accuracy.png) | ![Blink](docs/screenshots/blink.png) |
+
+## How accurate is it
+
+`scripts/accuracy.py` samples tokens from CoinGecko's top-volume and trending Solana pools, sells $20, $100, $1k, $5k and $20k of each through the model, and asks Jupiter for a live quote on the same amount seconds later. The latest published run (10 Dec 2026, 98 tokens, 490 sells; the error bands were not tuned on it):
+
+| | Jupiter inside our range | Median error |
+|---|---|---|
+| All sells | 97% | 0.52% |
+| $20 sells | 99% | 0.38% |
+| $20k sells | 93% | 1.18% |
+
+Breakdown by pool type and confidence, the largest misses, and every row: [methodology page](https://trueexit.bucovskij.xyz/methodology), raw data in [`backend/app/accuracy/latest.json`](backend/app/accuracy/latest.json).
 
 ## How CoinGecko API is used
 
-_Coming soon._
+CoinGecko's onchain (GeckoTerminal) data is the input to the exit model: without pool balances there is nothing to compute. All calls go through one async client ([`backend/app/clients/coingecko.py`](backend/app/clients/coingecko.py)) with a SQLite TTL cache and a per-request call counter, reported in every API response's `meta`.
+
+| Endpoint (`/api/v3/onchain/...`) | What it drives | Cache |
+|---|---|---|
+| `wallets/{wallet}/balances?networks=solana` | The holdings in a wallet report | 60 s |
+| `networks/solana/tokens/{mint}` | Market price, 24h volume, total liquidity of a token and of pair tokens in two-step exits | 60 s |
+| `networks/solana/tokens/{mint}/pools` | Every pool a token trades in, its DEX, fee in the name, 24h volume | 60 s |
+| `networks/solana/pools/multi/{pools}?include=dex&include_composition=true` | Token balances on both sides of each pool: the reserves the exit model runs on | 60 s |
+| `networks/solana/tokens/{mint}/info` | Mint/freeze authority, honeypot check, developer holdings | 6 h |
+| `networks/solana/tokens/{mint}/top_holders?holders=40` | Holder concentration (labelled pools excluded) and "you're a top holder" | 30 min |
+| `networks/solana/pools/{pool}/liquidity_events` | Liquidity pulled from PumpSwap pools in the last 7 days | 10 min |
+| `networks/solana/trending_pools`, `networks/solana/pools?sort=h24_volume_usd_desc` | The accuracy sample and the example wallets on the home page | — |
+
+CoinGecko is credited on every page that shows its data.
 
 ## How Solana is used
 
-_Coming soon._
+- **Onchain liquidity.** Every estimate is a constant-product calculation over the live reserves of Solana DEX pools (Raydium, PumpSwap, Orca, Meteora and others), split across pools the way a router would.
+- **Solana RPC.** We read Token-2022 mint accounts (`getAccountInfo`, `jsonParsed`) for transfer fees, fold the fee into every sell, and flag tokens whose issuer can raise it.
+- **Solana Actions / Blink.** `GET/POST /api/actions/token/{mint}` implement the Actions spec (v2): buy-size buttons, an amount input, an inline result (`post` response, no transaction) and an `external-link` to the full report. `/actions.json` maps TrueExit token pages to their blink. Since dial.to is paused, `/blink/{mint}` renders the card from the same API.
+- **Jupiter.** Live quotes from Jupiter, Solana's main swap router, are the reference every estimate is checked against. Tokens Jupiter refuses to trade are shown as blocked.
+- **Links you can check.** Wallets and tokens link to Solscan; swaps open on jup.ag, where you sign them yourself.
 
 ## Methodology
 
-_Coming soon._
+1. List every pool of the token (CoinGecko), against SOL, USDC or any other priced token. Pump.fun bonding curves are skipped.
+2. Read each pool's balances and fee: from the pool name, PumpSwap's published fee tiers (1.25% to 0.30% by market cap), or the DEX default; add the Token-2022 transfer fee.
+3. Drop pools priced more than 1.5× away from the market (dead liquidity) and re-centre the rest on the market price.
+4. Price a sell of `a` tokens into a pool holding `x` tokens and `y` quote: `out = y·a(1−f) / (x + a(1−f))`. Concentrated-liquidity pools use the same curve as an approximation, capped at what they hold; pools paired with another token are priced in two steps.
+5. Split the sell across pools so every pool ends at the same marginal price (bisection), which maximises the total. `loss = 1 − received / (amount × price)`.
+6. Attach a range: price error between sources, plus terms that grow with sell size / liquidity, wider for concentrated pools and two-step routes. Confidence is high when ≥90% of the money comes from constant-product pools, low when inputs are missing.
+7. Check the full-position estimate against Jupiter; flag gaps over 20%.
+
+Limits, stated on the methodology page: pool balances are snapshots; concentrated pools are approximated; Jupiter is a quote, not a fill; the accuracy sample favours active tokens; liquidity-removal history exists only for PumpSwap pools.
+
+## Run it
+
+Requires Docker and a CoinGecko Pro API key. Built and tested on the Analyst plan (liquidity events are Analyst and above).
+
+```bash
+git clone https://github.com/spilbros/true-exit.git
+cd true-exit
+cp .env.example .env        # set COINGECKO_API_KEY
+docker compose up -d
+```
+
+Open http://localhost:8080. One port is published; the web container proxies `/api` to the API container.
+
+| Variable | |
+|---|---|
+| `COINGECKO_API_KEY` | Required. |
+| `SOLANA_RPC_URL` | Optional, defaults to the public mainnet RPC. |
+| `WEB_PORT` | Optional, default 8080. |
+| `EXAMPLES_REFRESH_HOURS` | Optional. Re-discovers example wallets in the background (about 1,100 CoinGecko calls per run). Off by default. |
+| `PUBLIC_DOMAIN` | Production only, used by `docker-compose.prod.yml`. |
+
+### Development
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r backend/requirements.txt
+cd backend && ../.venv/bin/uvicorn app.main:app --reload    # API on :8000
+cd web && npm install && npm run dev                         # UI on :5173, proxies /api
+cd backend && ../.venv/bin/pytest                            # tests
+git config core.hooksPath .githooks                          # gitleaks pre-commit hook
+```
+
+Scripts: `scripts/accuracy.py` (model vs Jupiter; `--publish RUN` updates the methodology page data), `scripts/find_demo_wallet.py` (finds example wallets; `--write` saves them), `scripts/probe.py` (one token, model vs Jupiter).
+
+### Layout
+
+```
+backend/app/
+  clients/     CoinGecko (cached, counted), Jupiter, Solana RPC
+  core/        pure functions: exit model, pools and fees, confidence, risk, positions, trades
+  services/    portfolio report, token check, example-wallet finder
+  actions/     Solana Actions (Blink) payloads
+  accuracy/    latest published accuracy run
+web/src/       Vite + TypeScript + Tailwind, no framework; Chart.js for curves
+scripts/       accuracy harness, demo-wallet finder, probe
+```
 
 ---
 
-Data provided by [CoinGecko](https://www.coingecko.com/en/api).
-Not financial advice.
+Market data by [CoinGecko](https://www.coingecko.com/en/api). Quotes by [Jupiter](https://jup.ag).
+Estimates, not financial advice. TrueExit never asks for keys and never trades for you.
