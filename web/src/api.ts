@@ -180,6 +180,39 @@ export interface Examples {
   examples: Example[];
 }
 
+export interface AccuracyStats {
+  n: number;
+  median_pct?: number;
+  median_abs_pct?: number;
+  p10_pct?: number;
+  p90_pct?: number;
+  in_range_pct?: number;
+}
+export interface AccuracyRow {
+  mint: string;
+  symbol: string;
+  size_usd: number;
+  pool_class: string;
+  confidence: string;
+  model_usd: number;
+  low_usd: number;
+  high_usd: number;
+  jupiter_usd: number | null;
+  error_pct: number | null;
+  in_range: boolean | null;
+}
+export interface Accuracy {
+  created: string;
+  method: { sizes_usd: number[] };
+  counts: { tokens: number; sells: number; quoted: number; scored: number; unsellable_both: number; no_jupiter_quote: number };
+  overall: AccuracyStats | null;
+  by_size: (AccuracyStats & { size_usd: number })[];
+  by_class: (AccuracyStats & { pool_class: string })[];
+  by_confidence: (AccuracyStats & { confidence: string })[];
+  histogram: { lo: number | null; hi: number | null; n: number }[];
+  rows: AccuracyRow[];
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -211,6 +244,7 @@ async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
 }
 
 export const api = {
+  accuracy: (signal?: AbortSignal) => get<Accuracy>("/api/accuracy", signal),
   examples: () => get<Examples>("/api/examples"),
   resolve: (address: string) => get<Resolved>(`/api/resolve/${encodeURIComponent(address)}`),
   portfolio: (wallet: string) => get<PortfolioReport>(`/api/portfolio/${encodeURIComponent(wallet)}`),

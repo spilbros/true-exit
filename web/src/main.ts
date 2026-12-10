@@ -2,6 +2,7 @@ import "./style.css";
 import { ApiError, SOLANA_ADDRESS, api } from "./api";
 import { esc } from "./format";
 import { renderHome } from "./views/home";
+import { renderMethodology } from "./views/methodology";
 import { renderToken } from "./views/token";
 import { renderWallet } from "./views/wallet";
 
@@ -64,7 +65,10 @@ function shell(content: string, withSearch: boolean): string {
   return `<div class="flex min-h-screen flex-col">
     <header class="border-b border-rule">
       <div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-6 gap-y-3 px-5 py-4 sm:px-8">
-        <a href="/" data-nav class="font-display text-lg font-semibold tracking-tight text-ink">TrueExit</a>
+        <div class="flex items-baseline gap-6">
+          <a href="/" data-nav class="font-display text-lg font-semibold tracking-tight text-ink">TrueExit</a>
+          <a href="/methodology" data-nav class="link whitespace-nowrap text-sm text-ink-2">How it works</a>
+        </div>
         ${withSearch ? `<div class="w-full sm:w-auto sm:min-w-[26rem]">${searchForm()}</div>` : ""}
       </div>
     </header>
@@ -72,13 +76,14 @@ function shell(content: string, withSearch: boolean): string {
     <footer class="border-t border-rule">
       <div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-5 py-5 text-xs text-muted sm:px-8">
         <span>Market data by <a class="link" href="https://www.coingecko.com/en/api" target="_blank" rel="noopener">CoinGecko</a> · live quotes by <a class="link" href="https://jup.ag" target="_blank" rel="noopener">Jupiter</a></span>
-        <span>Estimates, not financial advice. We never touch your keys or trade for you.</span>
+        <span><a class="link" href="/methodology" data-nav>Methodology &amp; accuracy</a> · Estimates, not financial advice. We never touch your keys or trade for you.</span>
       </div>
     </footer>
   </div>`;
 }
 
 function render(): void {
+  renderedPath = location.pathname;
   cleanup?.();
   cleanup = null;
   const path = location.pathname;
@@ -90,6 +95,10 @@ function render(): void {
     const view = root.querySelector<HTMLElement>("[data-view]")!;
     cleanup = wallet ? renderWallet(view, wallet[1]) : renderToken(view, token![1]);
     document.title = wallet ? "Wallet exit report · TrueExit" : "Pre-trade check · TrueExit";
+  } else if (/^\/methodology\/?$/.test(path)) {
+    root.innerHTML = shell(`<div data-view></div>`, true);
+    cleanup = renderMethodology(root.querySelector<HTMLElement>("[data-view]")!);
+    document.title = "Methodology & accuracy · TrueExit";
   } else {
     root.innerHTML = shell(`<div data-view></div>`, false);
     const view = root.querySelector<HTMLElement>("[data-view]")!;
@@ -108,5 +117,9 @@ document.addEventListener("click", (e) => {
   e.preventDefault();
   navigate(a.getAttribute("href")!);
 });
-window.addEventListener("popstate", render);
+// In-page anchors (#accuracy) also fire popstate; only a new path re-renders.
+let renderedPath = location.pathname;
+window.addEventListener("popstate", () => {
+  if (location.pathname !== renderedPath) render();
+});
 render();

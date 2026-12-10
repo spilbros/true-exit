@@ -1,0 +1,322 @@
+import { ApiError, api, type Accuracy, type AccuracyRow, type AccuracyStats } from "../api";
+import { esc, signedPct, pct, usd } from "../format";
+
+const SOLSCAN_TOKEN = "https://solscan.io/token/";
+
+const CLASS_NAMES: Record<string, [string, string]> = {
+  "constant-product": ["Classic pools", "Raydium AMM and PumpSwap: x · y = k, priced exactly from balances."],
+  mixed: ["Mixed", "Classic pools carry most of the sell, concentrated pools the rest."],
+  concentrated: ["Concentrated liquidity", "Orca, Raydium CLMM, Meteora: liquidity sits in price ranges we don't see, so we approximate."],
+  "two-hop": ["Routed via another token", "The best exit sells into another token first (e.g. PUMP, JUP), then into SOL or USDC."],
+};
+
+const SOURCES: [string, string, string][] = [
+  ["CoinGecko", "/onchain/networks/solana/tokens/{mint}", "Market price, 24h volume and total liquidity of the token"],
+  ["CoinGecko", "/onchain/networks/solana/tokens/{mint}/pools", "Every pool the token trades in, with DEX and 24h volume"],
+  ["CoinGecko", "/onchain/networks/solana/pools/multi/{pools}", "Token balances on both sides of each pool, the input to the exit model"],
+  ["CoinGecko", "/onchain/networks/solana/tokens/{mint}/info", "Mint and freeze authority, honeypot check, developer holdings"],
+  ["CoinGecko", "/onchain/networks/solana/tokens/{mint}/top_holders", "Top-40 holders for concentration, excluding labelled pools"],
+  ["CoinGecko", "/onchain/networks/solana/pools/{pool}/liquidity_events", "Liquidity pulled from PumpSwap pools in the last 7 days"],
+  ["CoinGecko", "/onchain/wallets/{wallet}/balances", "What a wallet holds"],
+  ["Jupiter", "lite-api /swap/v1/quote", "A live quote for the same sell: the reference every estimate is checked against"],
+  ["Solana RPC", "getAccountInfo (Token-2022 mint)", "Transfer fees some tokens charge on every move, folded into the exit"],
+];
+
+const LIMITS: string[] = [
+  "Pool balances are CoinGecko snapshots, refreshed every minute or so. A pool can move between the snapshot and your sell.",
+  "Concentrated-liquidity pools (CLMM, DLMM) hold liquidity in price ranges that CoinGecko doesn't report. We model them as if the balances were spread evenly, cap them at what the pool actually holds, and widen the range upward.",
+  "Jupiter is a quote, not a filled trade. It is the closest thing to what you would get, but it can change in seconds and it doesn't route through every pool.",
+  "The accuracy sample comes from active pools (top volume and trending). Tokens with no trades for days are scored less, and are marked low confidence in the product.",
+  "The ranges were tuned on earlier runs of the same harness and checked on later runs the model had not seen. The range for thin intermediate tokens rests on only 9 tokens so far.",
+  "Liquidity-removal history is only tracked for PumpSwap pools. Other DEXes show that check as unavailable rather than as passed.",
+  "Jupiter keeps its own list of tokens it won't trade. We only learn about it from its answer, and show those positions as blocked.",
+];
+
+export function renderMethodology(view: HTMLElement): () => void {
+  const ctrl = new AbortController();
+  view.innerHTML = `
+  <article class="grid grid-cols-[minmax(0,1fr)] gap-x-16 lg:grid-cols-[11rem_minmax(0,1fr)]">
+    <nav class="hidden lg:block" aria-label="On this page">
+      <ol class="sticky top-8 space-y-2 text-sm text-muted">
+        <li><a class="link text-muted" href="#accuracy">Accuracy</a></li>
+        <li><a class="link text-muted" href="#model">How an exit is estimated</a></li>
+        <li><a class="link text-muted" href="#risk">Risk checks</a></li>
+        <li><a class="link text-muted" href="#sources">Data sources</a></li>
+        <li><a class="link text-muted" href="#limits">Limits</a></li>
+      </ol>
+    </nav>
+    <div class="min-w-0 max-w-3xl">
+      <header class="reveal">
+        <h1 class="text-display font-semibold">How the numbers are made</h1>
+        <p class="mt-6 text-lg text-ink-2">
+          Every TrueExit estimate is a formula over public data. This page lists the formulas,
+          the sources, what we get wrong, and how often: we sell the same amounts through our model and
+          ask Jupiter, the main Solana swap router, what it would pay.
+        </p>
+      </header>
+      <section id="accuracy" class="mt-14 scroll-mt-8" data-accuracy>
+        <div class="skeleton h-40"></div>
+      </section>
+      ${modelSection()}
+      ${riskSection()}
+      ${sourcesSection()}
+      <section id="limits" class="mt-16 scroll-mt-8">
+        <h2 class="font-display text-2xl font-semibold">Limits</h2>
+        <ul class="mt-5 space-y-3 text-ink-2">${LIMITS.map((l) => `<li class="border-l-2 border-rule-2 pl-4">${l}</li>`).join("")}</ul>
+        <p class="mt-8 text-sm text-muted">Estimates, not financial advice. TrueExit never connects to your keys or trades for you.</p>
+      </section>
+    </div>
+  </article>`;
+
+  api
+    .accuracy(ctrl.signal)
+    .then((a) => renderAccuracy(view.querySelector("[data-accuracy]")!, a))
+    .catch((e) => {
+      if (ctrl.signal.aborted) return;
+      view.querySelector("[data-accuracy]")!.innerHTML = `<p class="text-muted">${esc(
+        e instanceof ApiError ? e.message : "Couldn't load the accuracy run.",
+      )}</p>`;
+    });
+  return () => ctrl.abort();
+}
+
+function renderAccuracy(box: HTMLElement, a: Accuracy): void {
+  const o = a.overall!;
+  const date = new Date(a.created).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  box.innerHTML = `
+    <h2 class="font-display text-2xl font-semibold">Accuracy</h2>
+    <p class="mt-3 text-ink-2">
+      ${a.counts.tokens} Solana tokens from CoinGecko's top-volume and trending pools, each sold at
+      ${a.method.sizes_usd.map((s) => usd(s, { compact: true })).join(", ")}: ${a.counts.sells} sells.
+      For each one we compare what our model says you'd get with Jupiter's live quote for the same amount, taken seconds later.
+    </p>
+    <dl class="mt-8 grid grid-cols-2 gap-px overflow-hidden rounded-[var(--radius-panel)] border border-rule bg-rule sm:grid-cols-3">
+      ${stat("Jupiter inside our range", pct(o.in_range_pct!, 0), "of sells")}
+      ${stat("Typical error", pct(o.median_abs_pct!, 2), "median distance from Jupiter")}
+      ${stat("Run", date, `${a.counts.scored} of ${a.counts.sells} sells scored`)}
+    </dl>
+    ${histogram(a)}
+    <h3 class="mt-12 font-semibold">By sell size</h3>
+    ${table("Sell size", a.by_size.map((r) => [usd(r.size_usd, { compact: true }), r]))}
+    <p class="mt-2 text-sm text-muted">Bigger sells move the price more, and the model's misses grow with them; so does the range we show.</p>
+    <h3 class="mt-10 font-semibold">By type of pool</h3>
+    ${table(
+      "Pools used",
+      a.by_class.map((r) => {
+        const [name, hint] = CLASS_NAMES[r.pool_class] ?? [r.pool_class, ""];
+        return [`<span class="block">${esc(name)}</span><span class="block text-xs text-muted">${esc(hint)}</span>`, r];
+      }),
+    )}
+    <h3 class="mt-10 font-semibold">By the confidence we showed</h3>
+    ${table("Confidence", a.by_confidence.map((r) => [r.confidence, r]))}
+    <p class="mt-2 text-sm text-muted">Low confidence means missing inputs (no recent trades, or a sell larger than the reported liquidity). Its range is ±25% or wider, so it rarely misses, but the point estimate is weak.</p>
+    ${misses(a)}
+    <p class="mt-6 text-sm text-muted">
+      Every scored sell is in <a class="link" href="/api/accuracy" target="_blank" rel="noopener">the raw data (JSON)</a>.
+      Error = model ÷ Jupiter − 1: positive means we promised more than Jupiter pays.
+      ${a.counts.unsellable_both ? `${a.counts.unsellable_both} sells where both sides return under 10% of the paper value are counted but not scored.` : ""}
+      ${a.counts.no_jupiter_quote ? `${a.counts.no_jupiter_quote} sells had no Jupiter quote.` : ""}
+      Produced by <span class="num text-ink-2">scripts/accuracy.py</span> in the repository; anyone with a CoinGecko key can rerun it.
+    </p>`;
+  bindHistogram(box);
+}
+
+function stat(label: string, value: string, note: string): string {
+  return `<div class="bg-paper-2 px-4 py-4 sm:px-5">
+    <dt class="label">${label}</dt>
+    <dd class="num mt-2 text-2xl text-ink sm:text-3xl">${esc(value)}</dd>
+    <dd class="mt-1 text-xs text-muted">${note}</dd></div>`;
+}
+
+function binLabel(lo: number | null, hi: number | null): string {
+  if (lo == null) return `below ${signedPct(hi, 0)}`;
+  if (hi == null) return `above ${signedPct(lo, 0)}`;
+  const f = (v: number) => signedPct(v, Number.isInteger(v) ? 0 : 1);
+  return `${f(lo)} to ${f(hi)}`;
+}
+
+function histogram(a: Accuracy): string {
+  const max = Math.max(...a.histogram.map((b) => b.n));
+  const total = a.histogram.reduce((s, b) => s + b.n, 0);
+  const bars = a.histogram
+    .map((b) => {
+      const h = b.n ? Math.max(2, (b.n / max) * 100) : 0;
+      const text = `${binLabel(b.lo, b.hi)}: ${b.n} sells (${pct((b.n / total) * 100, 0)})`;
+      return `<button type="button" class="hist-bar group relative flex h-full min-w-0 flex-1 items-end" data-tip="${esc(text)}" aria-label="${esc(text)}">
+        <span class="block w-full rounded-t bg-accent transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 opacity-80" style="height:${h}%"></span></button>`;
+    })
+    .join("");
+  const zero = a.histogram.findIndex((b) => b.lo === 0);
+  return `
+    <figure class="mt-10">
+      <figcaption class="font-semibold">Model vs Jupiter, every sell</figcaption>
+      <p class="mt-1 text-sm text-muted">Number of sells by error. Bins are narrow near zero and wide at the ends.</p>
+      <div class="relative mt-6 flex h-44 items-end gap-0.5 border-b border-rule-2" role="group" aria-label="Histogram of errors">
+        ${bars}
+        <span class="pointer-events-none absolute inset-y-0 w-px bg-ink-2/50" style="left:calc(${(zero / a.histogram.length) * 100}% - 1px)" aria-hidden="true"></span>
+      </div>
+      <div class="mt-2 flex justify-between gap-4 text-xs text-muted">
+        <span>← we said less (safe side)</span><span class="num">0</span><span>we said more →</span>
+      </div>
+      <p class="num mt-3 min-h-5 text-sm text-ink-2" data-hist-readout aria-live="polite">Hover or tab through the bars for counts.</p>
+    </figure>`;
+}
+
+function bindHistogram(box: HTMLElement): void {
+  const out = box.querySelector<HTMLElement>("[data-hist-readout]")!;
+  const initial = out.textContent;
+  box.querySelectorAll<HTMLElement>(".hist-bar").forEach((bar) => {
+    const show = () => (out.textContent = bar.dataset.tip!);
+    const hide = () => (out.textContent = initial);
+    bar.addEventListener("mouseenter", show);
+    bar.addEventListener("focus", show);
+    bar.addEventListener("mouseleave", hide);
+    bar.addEventListener("blur", hide);
+  });
+}
+
+function table(first: string, rows: [string, AccuracyStats][]): string {
+  const body = rows
+    .filter(([, r]) => r.n > 0)
+    .map(
+      ([label, r]) => `<tr class="border-b border-rule align-top">
+        <th scope="row" class="py-3 pr-4 text-left font-normal text-ink">${label}</th>
+        <td class="num py-3 pr-4 text-right text-ink-2">${r.n}</td>
+        <td class="num py-3 pr-4 text-right text-ink">${pct(r.in_range_pct!, 0)}</td>
+        <td class="num py-3 pr-4 text-right text-ink-2">${pct(r.median_abs_pct!, 2)}</td>
+        <td class="num whitespace-nowrap py-3 text-right text-ink-2">${signedPct(r.p10_pct!, 1)} … ${signedPct(r.p90_pct!, 1)}</td>
+      </tr>`,
+    )
+    .join("");
+  return `<div class="mt-3 overflow-x-auto"><table class="w-full min-w-[34rem] text-sm">
+    <thead><tr class="border-b border-rule-2 text-left">
+      <th scope="col" class="label py-2 pr-4 font-normal">${first}</th>
+      <th scope="col" class="label py-2 pr-4 text-right font-normal">Sells</th>
+      <th scope="col" class="label py-2 pr-4 text-right font-normal">In range</th>
+      <th scope="col" class="label py-2 pr-4 text-right font-normal">Typical error</th>
+      <th scope="col" class="label py-2 text-right font-normal">80% of sells</th>
+    </tr></thead><tbody>${body}</tbody></table></div>`;
+}
+
+function misses(a: Accuracy): string {
+  // One row per token: its worst sell.
+  const byToken = new Map<string, AccuracyRow>();
+  for (const r of a.rows) {
+    if (r.error_pct == null) continue;
+    const prev = byToken.get(r.mint);
+    if (!prev || Math.abs(r.error_pct) > Math.abs(prev.error_pct!)) byToken.set(r.mint, r);
+  }
+  const worst = [...byToken.values()].sort((x, y) => Math.abs(y.error_pct!) - Math.abs(x.error_pct!)).slice(0, 8);
+  if (!worst.length) return "";
+  return `
+    <h3 class="mt-10 font-semibold">Largest misses</h3>
+    <p class="mt-1 text-sm text-muted">The eight tokens where we were furthest from Jupiter (each token's worst sell), with the range we showed.</p>
+    <div class="mt-3 overflow-x-auto"><table class="w-full min-w-[36rem] text-sm">
+      <thead><tr class="border-b border-rule-2 text-left">
+        <th scope="col" class="label py-2 pr-4 font-normal">Token</th>
+        <th scope="col" class="label py-2 pr-4 text-right font-normal">Sell</th>
+        <th scope="col" class="label py-2 pr-4 text-right font-normal">We said</th>
+        <th scope="col" class="label py-2 pr-4 text-right font-normal">Our range</th>
+        <th scope="col" class="label py-2 pr-4 text-right font-normal">Jupiter</th>
+        <th scope="col" class="label py-2 text-right font-normal">Error</th>
+      </tr></thead>
+      <tbody>${worst
+        .map(
+          (r) => `<tr class="border-b border-rule">
+          <th scope="row" class="py-2.5 pr-4 text-left font-normal"><a class="link" href="${SOLSCAN_TOKEN}${esc(r.mint)}" target="_blank" rel="noopener">${esc(r.symbol)}</a>
+            <span class="text-xs text-muted">${esc(CLASS_NAMES[r.pool_class]?.[0] ?? r.pool_class)}</span></th>
+          <td class="num py-2.5 pr-4 text-right text-ink-2">${usd(r.size_usd, { compact: true })}</td>
+          <td class="num py-2.5 pr-4 text-right text-ink">${usd(r.model_usd)}</td>
+          <td class="num whitespace-nowrap py-2.5 pr-4 text-right text-muted">${usd(r.low_usd)}–${usd(r.high_usd)}</td>
+          <td class="num py-2.5 pr-4 text-right text-ink">${usd(r.jupiter_usd!)}</td>
+          <td class="num whitespace-nowrap py-2.5 text-right ${r.in_range ? "text-ink-2" : "loss"}">${r.error_pct! > 999 ? "Jupiter ≈ $0" : signedPct(r.error_pct, 1)}${r.in_range ? "" : " ✕"}</td>
+        </tr>`,
+        )
+        .join("")}</tbody></table></div>
+    <p class="mt-2 text-xs text-muted">✕ Jupiter was outside the range we showed. "Jupiter ≈ $0": Jupiter found no route that pays for the token while its pools show real liquidity; in the product this shows up as a flagged Jupiter check.</p>`;
+}
+
+function step(n: number, title: string, body: string): string {
+  return `<li class="grid grid-cols-[2rem_minmax(0,1fr)] gap-x-3 border-t border-rule py-5">
+    <span class="num pt-0.5 text-sm text-faint">${n}</span>
+    <div class="min-w-0"><h3 class="font-semibold text-ink">${title}</h3><div class="mt-2 space-y-3 text-ink-2">${body}</div></div></li>`;
+}
+
+function formula(text: string): string {
+  return `<p class="num overflow-x-auto rounded-[var(--radius-ctl)] border border-rule bg-paper-2 px-4 py-3 text-sm text-ink">${text}</p>`;
+}
+
+function modelSection(): string {
+  return `
+  <section id="model" class="mt-16 scroll-mt-8">
+    <h2 class="font-display text-2xl font-semibold">How an exit is estimated</h2>
+    <p class="mt-3 text-ink-2">
+      The price on screen is the price of the last small trade. Selling a real amount pushes the price down as you go,
+      because each pool has a limited stock of SOL or USDC to pay you with. The gap is the <em>price impact</em>.
+    </p>
+    <ol class="mt-6 border-b border-rule">
+      ${step(1, "Find every pool", `<p>We list every pool the token trades in on CoinGecko, against SOL, USDC, or any other token. Pump.fun bonding curves (tokens that haven't graduated yet) are skipped: they aren't pools.</p>`)}
+      ${step(2, "Read the balances and fees", `<p>For each pool: how many tokens and how much SOL/USDC it holds right now, and the swap fee. Fees come from the pool's name, PumpSwap's published fee table (1.25% down to 0.30% as the coin's market cap grows), or the DEX default. Tokens that charge a transfer fee (Token-2022) have it added on top, read directly from the Solana blockchain.</p>`)}
+      ${step(3, "Drop dead pools, line up the rest", `<p>A pool whose price is more than 1.5× away from the market price can't absorb a sell (its liquidity has moved out of range), so it's dropped. The rest are re-centred on CoinGecko's market price, because a pool's own snapshot price can lag by several percent.</p>`)}
+      ${step(4, "Price the sell in each pool", `<p>For a classic pool holding <span class="num">x</span> tokens and <span class="num">y</span> SOL/USDC, with fee <span class="num">f</span>, selling <span class="num">a</span> tokens returns:</p>
+        ${formula("out = y · a(1 − f) / (x + a(1 − f))")}
+        <p>Concentrated pools are priced with the same formula as a stand-in, capped at the SOL/USDC they actually hold. Pools paired with another token are priced in two steps, through that token.</p>`)}
+      ${step(5, "Split the sell like a router", `<p>A swap router sends each part of your sell to whichever pool pays most for it. We do the same: the sell is split so that every pool used ends at the same marginal price, which is the best total any split can get with these curves. This is the <em>you'd get</em> figure.</p>
+        ${formula("loss = 1 − you'd get / (amount × price on screen)")}
+        <p>The same split, run in reverse with a bisection search, gives the largest sell that stays within a 1%, 3% or 5% loss.</p>`)}
+      ${step(6, "Put a range on it", `<p>Each pool adds its own error band, weighted by how much of the sell it takes:</p>
+        <ul class="list-disc space-y-1 pl-5 text-sm">
+          <li>every pool: −2% / +1.5% for price error between data sources;</li>
+          <li>classic pools: widened by 5% down and 4% up per unit of sell size ÷ pool liquidity;</li>
+          <li>concentrated pools: upside widened by 1.5× sell size ÷ liquidity (hidden ranges usually pay more, not less);</li>
+          <li>routed via a liquid token: −5% / +12%; via a thin one (under $1M of its own liquidity): −25% / +3%.</li>
+        </ul>
+        <p>The top of the range never goes above the paper value plus 1.5%. Confidence is <em>high</em> when 90% or more of the money comes from classic pools, <em>medium</em> otherwise, and <em>low</em> when inputs are missing: no trades in 24 hours, or a sell bigger than all the liquidity CoinGecko sees (range at least ±25%).</p>`)}
+      ${step(7, "Check it against Jupiter", `<p>For every full-position estimate we also ask Jupiter for a live quote and show both. A gap over 20% is flagged. If Jupiter refuses to trade the token, the position is shown as blocked and counted as $0; if we find no pools but Jupiter has a route, we show Jupiter's number.</p>`)}
+    </ol>
+  </section>`;
+}
+
+function riskSection(): string {
+  const checks: [string, string][] = [
+    ["Mint authority", "Someone can still create new tokens and dilute holders."],
+    ["Freeze authority", "Someone can freeze your token account so you can't sell."],
+    ["Transfer fee", "A Token-2022 fee taken on every transfer, and whether the issuer can raise it."],
+    ["Honeypot", "CoinGecko's check for tokens that can be bought but not sold."],
+    ["Top-10 holders", "Share of supply in the ten largest wallets, not counting labelled pools or your own wallet."],
+    ["You're a top holder", "Your position is large enough that your own sell is the market."],
+    ["Thin liquidity", "Total pool liquidity is small next to your position."],
+    ["Liquidity pulled", "Liquidity removed from PumpSwap pools in the last 7 days, as a share of what was there."],
+  ];
+  return `
+  <section id="risk" class="mt-16 scroll-mt-8">
+    <h2 class="font-display text-2xl font-semibold">Risk checks</h2>
+    <p class="mt-3 text-ink-2">Facts about the token that can make an exit worse than the numbers suggest. Each check is <em>passed</em>, <em>flagged</em>, or <em>unavailable</em> when the data isn't there. We never count missing data as a pass.</p>
+    <dl class="mt-5 border-t border-rule">${checks
+      .map(
+        ([k, v]) => `<div class="grid gap-1 border-b border-rule py-3 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-6">
+        <dt class="text-ink">${k}</dt><dd class="text-sm text-ink-2">${v}</dd></div>`,
+      )
+      .join("")}</dl>
+  </section>`;
+}
+
+function sourcesSection(): string {
+  return `
+  <section id="sources" class="mt-16 scroll-mt-8">
+    <h2 class="font-display text-2xl font-semibold">Data sources</h2>
+    <p class="mt-3 text-ink-2">Market and pool data come from the <a class="link" href="https://www.coingecko.com/en/api" target="_blank" rel="noopener">CoinGecko API</a> (onchain endpoints), cached for about a minute. Nothing is estimated where data is missing: the product says <em>insufficient data</em> instead.</p>
+    <div class="mt-5 overflow-x-auto"><table class="w-full min-w-[36rem] text-sm">
+      <thead><tr class="border-b border-rule-2 text-left">
+        <th scope="col" class="label py-2 pr-4 font-normal">Source</th>
+        <th scope="col" class="label py-2 pr-4 font-normal">Endpoint</th>
+        <th scope="col" class="label py-2 font-normal">Used for</th>
+      </tr></thead>
+      <tbody>${SOURCES.map(
+        ([s, e, u]) => `<tr class="border-b border-rule align-top">
+        <td class="py-2.5 pr-4 text-ink">${s}</td>
+        <td class="num py-2.5 pr-4 text-xs text-ink-2 [overflow-wrap:anywhere]">${esc(e)}</td>
+        <td class="py-2.5 text-ink-2">${u}</td></tr>`,
+      ).join("")}</tbody></table></div>
+  </section>`;
+}

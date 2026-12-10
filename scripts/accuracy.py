@@ -3,6 +3,7 @@
 Usage:
     python scripts/accuracy.py [--tokens N] [--offset K] [--out PATH]
     python scripts/accuracy.py --report PATH      # re-summarise a saved run
+    python scripts/accuracy.py --publish PATH     # data for the Methodology page
 
 Samples Solana tokens from CoinGecko's top and trending pools, sells
 $20 / $100 / $1k / $5k / $20k of each through the model and through Jupiter's
@@ -324,13 +325,84 @@ async def run(n_tokens: int, offset: int, out: Path) -> None:
     summarise(rows)
 
 
+PUBLISH_PATH = ROOT / "backend" / "app" / "accuracy" / "latest.json"
+HIST_EDGES = [-10, -5, -3, -2, -1, -0.5, 0, 0.5, 1, 2, 3, 5, 10]  # % bins for model / Jupiter - 1
+
+
+def _stats(rs: list[dict]) -> dict | None:
+    if not rs:
+        return None
+    d = [r["diff"] for r in rs]
+    return {
+        "n": len(rs),
+        "median_pct": round(statistics.median(d), 3),
+        "median_abs_pct": round(statistics.median(abs(x) for x in d), 3),
+        "p10_pct": round(_q(d, 0.1), 3),
+        "p90_pct": round(_q(d, 0.9), 3),
+        "in_range_pct": round(sum(r["in_range"] for r in rs) / len(rs) * 100, 1),
+    }
+
+
+def build_summary(run: dict) -> dict:
+    """What the Methodology page shows, plus every scored row so anyone can check it."""
+    rows = run["rows"]
+    quoted = [r for r in rows if r["jup_usd"]]
+    unsellable = [r for r in quoted if max(r["model_usd"], r["jup_usd"]) < UNSELLABLE_SHARE * r["size_usd"]]
+    ok = [r for r in quoted if r not in unsellable]
+    for r in ok:
+        r["diff"] = (r["model_usd"] / r["jup_usd"] - 1) * 100
+        r["in_range"] = r["low_usd"] <= r["jup_usd"] <= r["high_usd"]
+    edges = [-float("inf"), *HIST_EDGES, float("inf")]
+    hist = [
+        {"lo": None if lo == -float("inf") else lo, "hi": None if hi == float("inf") else hi,
+         "n": sum(lo <= r["diff"] < hi for r in ok)}
+        for lo, hi in zip(edges, edges[1:])
+    ]
+    return {
+        "created": run["created"],
+        "method": {
+            "sample": "Distinct tokens from CoinGecko's top-volume and trending Solana pools, interleaved.",
+            "sizes_usd": list(run["sizes_usd"]),
+            "reference": "Jupiter lite-api /swap/v1/quote, token -> USDC, same token amount, seconds after the CoinGecko snapshot.",
+            "error": "model / Jupiter - 1; positive means the model promised more than Jupiter pays.",
+            "unsellable_rule": f"Not scored when both the model and Jupiter return under {UNSELLABLE_SHARE:.0%} of paper value.",
+        },
+        "counts": {
+            "tokens": len({r["mint"] for r in rows}), "sells": len(rows), "quoted": len(quoted),
+            "scored": len(ok), "unsellable_both": len(unsellable), "no_jupiter_quote": len(rows) - len(quoted),
+        },
+        "overall": _stats(ok),
+        "by_size": [{"size_usd": s, **(_stats([r for r in ok if r["size_usd"] == s]) or {"n": 0})} for s in run["sizes_usd"]],
+        "by_class": [{"pool_class": c, **(_stats([r for r in ok if pool_class(r) == c]) or {"n": 0})}
+                     for c in ("constant-product", "mixed", "concentrated", "two-hop")],
+        "by_confidence": [{"confidence": c, **(_stats([r for r in ok if r["confidence"] == c]) or {"n": 0})}
+                          for c in ("high", "medium", "low")],
+        "histogram": hist,
+        "rows": [
+            {"mint": r["mint"], "symbol": r["symbol"], "size_usd": r["size_usd"], "pool_class": pool_class(r),
+             "confidence": r["confidence"], "model_usd": round(r["model_usd"], 4), "low_usd": round(r["low_usd"], 4),
+             "high_usd": round(r["high_usd"], 4), "jupiter_usd": r["jup_usd"],
+             "error_pct": round(r["diff"], 3) if "diff" in r else None,
+             "in_range": r.get("in_range"), "jupiter_route": r["jup_dexes"]}
+            for r in rows
+        ],
+    }
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--tokens", type=int, default=60)
     ap.add_argument("--offset", type=int, default=0, help="skip the first N sampled tokens (holdout runs)")
     ap.add_argument("--out", type=Path)
     ap.add_argument("--report", type=Path, help="summarise a saved run instead of measuring")
+    ap.add_argument("--publish", type=Path, metavar="RUN",
+                    help=f"build the Methodology page data from a saved run into {PUBLISH_PATH.relative_to(ROOT)}")
     args = ap.parse_args()
+    if args.publish:
+        PUBLISH_PATH.parent.mkdir(parents=True, exist_ok=True)
+        PUBLISH_PATH.write_text(json.dumps(build_summary(json.loads(args.publish.read_text())), indent=1))
+        print(f"published {PUBLISH_PATH}")
+        return
     if args.report:
         summarise(json.loads(args.report.read_text())["rows"])
         return

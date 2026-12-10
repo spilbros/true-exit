@@ -154,3 +154,15 @@ def examples() -> Examples:
         except (OSError, ValueError):
             continue
     return Examples(generated_at=None, examples=[])
+
+
+ACCURACY_FILE = FilePath(__file__).with_name("accuracy") / "latest.json"
+
+
+@app.get("/api/accuracy")
+def accuracy() -> dict:
+    """The latest published accuracy run (scripts/accuracy.py --publish): model vs Jupiter."""
+    try:
+        return json.loads(ACCURACY_FILE.read_text())
+    except (OSError, ValueError) as e:
+        raise HTTPException(404, "No accuracy run has been published yet.") from e

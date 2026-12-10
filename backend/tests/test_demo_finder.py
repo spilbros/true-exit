@@ -50,3 +50,12 @@ def test_examples_endpoint_serves_refreshed_file_else_builtin(tmp_path, monkeypa
         (tmp_path / "examples.json").write_text("{broken")
         assert client.get("/api/examples").json()["generated_at"] is None  # falls back, never 500s
     assert json.loads(df.Path(df.__file__).parent.parent.joinpath("examples_default.json").read_text())
+
+
+def test_accuracy_endpoint_serves_published_run(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    from app.main import app
+    with TestClient(app) as client:
+        d = client.get("/api/accuracy").json()
+    assert d["counts"]["scored"] > 0 and 0 <= d["overall"]["in_range_pct"] <= 100
+    assert sum(b["n"] for b in d["histogram"]) == d["counts"]["scored"]
