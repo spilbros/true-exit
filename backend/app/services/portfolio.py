@@ -44,6 +44,15 @@ async def analyse_holding(
             **base, status="cash", status_detail="SOL and stablecoins are counted at face value.",
             receive_usd=paper, receive_low_usd=paper, receive_high_usd=paper, loss_usd=0.0, loss_pct=0.0,
         )
+    # The wallet endpoint's price can lag the token endpoint's by a few percent
+    # (seen +2.9%); the exit model and its error bands are calibrated on the latter.
+    try:
+        fresh = _f((await cg.token(mint)).get("price_usd"))
+    except Exception:  # keep the wallet price if the token lookup fails
+        fresh = None
+    if fresh:
+        price, paper = fresh, balance * fresh
+        base.update(price_usd=price, paper_usd=paper)
     try:
         ctx = await load_context(cg, mint, price, wallet, now)
     except Exception as e:  # one broken token must not sink the whole report
@@ -72,8 +81,8 @@ async def analyse_holding(
         quote_usd=quote, model_usd=full.receive_usd, diff_pct=diff,
         flagged=diff is None or abs(diff) > JUPITER_FLAG_DIFF_PCT,
     )
-    # Paper value uses the wallet endpoint's price, which is the market price the
-    # pools were re-centred on, so paper and receive are on the same footing.
+    # Paper value uses the same price the pools were re-centred on, so paper and
+    # receive are on the same footing.
     return Holding(
         **base, status="analysed",
         receive_usd=full.receive_usd, receive_low_usd=full.receive_low_usd, receive_high_usd=full.receive_high_usd,

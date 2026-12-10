@@ -4,15 +4,30 @@ The exit model is exact for constant-product pools and approximate elsewhere.
 Instead of a single number we report a range whose width depends on which kind
 of pools the sell is routed through, weighted by the USD each pool returns.
 
-Error bands are model-vs-Jupiter differences measured with scripts/probe.py on
-live tokens (Dec 2026); scripts/accuracy.py re-measures them on a larger sample.
 A band (lo, hi) means the real outcome is expected within
-[estimate * (1 + lo), estimate * (1 + hi)]. The model tends to under-estimate on
-concentrated and two-hop routes, so those bands lean upward.
+[estimate * (1 + lo), estimate * (1 + hi)]. Bands are the p10..p90 of
+Jupiter / model - 1 measured with scripts/accuracy.py (58 tokens x 5 sizes,
+10 Dec 2026):
+
+- Every pool carries the price band: CoinGecko's price sits between -1.6% and
+  +0.8% of the price Jupiter fills at (p10..p90), whatever the pool type.
+- Concentrated (CLMM/DLMM) pools hold more depth near the price than the virtual
+  constant-product pool we model them with, so the model under-estimates and the
+  gap grows with the sell's size relative to the pools' liquidity: about +2% at
+  2% of liquidity, +8% at 10%, +30% at 30%. The upper bound grows by
+  CONCENTRATED_DEPTH_SLOPE x size / liquidity.
+- Constant-product pools are exact up to the price band; large sells widen it
+  both ways (CP_DEPTH_SLOPE): Jupiter sometimes finds routes we don't see.
+- The upper end is capped at the paper value plus the price band: Jupiter can
+  pay more than the paper value when CoinGecko's price lags.
+- Calibrated on one sample, checked on two holdout samples of different tokens.
+- Two-hop routes: the second hop is not modelled; few in the sample, band kept
+  wide.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Literal
 
@@ -21,9 +36,13 @@ from app.core.pools import BuiltPool
 
 Confidence = Literal["high", "medium", "low"]
 
-BAND_CONSTANT_PRODUCT = (-0.01, 0.01)  # measured within +-0.3%
-BAND_CONCENTRATED = (-0.03, 0.06)  # measured -5%..+2% (model / Jupiter - 1)
-BAND_TWO_HOP = (-0.05, 0.12)  # measured down to -10%
+BAND_PRICE = (-0.02, 0.015)  # reference-price error, applies to every pool
+CP_DEPTH_SLOPE = (0.05, 0.04)  # extra (downside, upside) per unit of size / liquidity
+CONCENTRATED_DEPTH_SLOPE = 1.5  # extra upside per unit of size / liquidity
+# A sell larger than all the liquidity CoinGecko reports: the snapshot misses depth
+# Jupiter can reach (seen 2-400x off), so the upper end is left at the paper value.
+OVERSIZED_RATIO = 1.0
+BAND_TWO_HOP = (-0.05, 0.12)
 BAND_LOW = (-0.25, 0.25)  # stale price or no volume: the inputs themselves are unreliable
 
 # Share of the returned USD routed through approximated pools above which the
@@ -40,12 +59,18 @@ class Assessment:
     approx_share: float  # share of output routed through CLMM/DLMM or two-hop pools
 
 
-def _band(b: BuiltPool) -> tuple[float, float]:
+def band(b: BuiltPool, size_to_liquidity: float) -> tuple[float, float]:
+    """Error band for the part of a sell routed through `b`.
+
+    `size_to_liquidity` is the whole sell's USD size over the total liquidity of
+    the token's pools.
+    """
+    lo, hi = BAND_PRICE
     if b.two_hop:
-        return BAND_TWO_HOP
+        return min(lo, BAND_TWO_HOP[0]), max(hi, BAND_TWO_HOP[1])
     if b.pool.concentrated:
-        return BAND_CONCENTRATED
-    return BAND_CONSTANT_PRODUCT
+        return lo, hi + CONCENTRATED_DEPTH_SLOPE * size_to_liquidity
+    return lo - CP_DEPTH_SLOPE[0] * size_to_liquidity, hi + CP_DEPTH_SLOPE[1] * size_to_liquidity
 
 
 def assess(
@@ -63,8 +88,11 @@ def assess(
 
     outs = [pool_output_usd(b.pool, a) for b, a in zip(pools, amounts)]
     total = sum(outs) or output_usd
-    lo = sum(o / total * _band(b)[0] for b, o in zip(pools, outs))
-    hi = sum(o / total * _band(b)[1] for b, o in zip(pools, outs))
+    liquidity = sum(b.pool.liquidity_usd for b in pools)
+    ratio = paper_usd / liquidity if liquidity > 0 else 0.0
+    bands = [band(b, ratio) for b in pools]
+    lo = sum(o / total * bd[0] for bd, o in zip(bands, outs))
+    hi = sum(o / total * bd[1] for bd, o in zip(bands, outs))
     approx = sum(o for b, o in zip(pools, outs) if b.two_hop or b.pool.concentrated) / total
 
     reasons: list[str] = []
@@ -72,6 +100,9 @@ def assess(
         reasons.append("No trades in the last 24h: CoinGecko has no current price.")
     if volume_24h_usd is not None and volume_24h_usd <= 0:
         reasons.append("Zero trading volume in the last 24h.")
+    if ratio > OVERSIZED_RATIO:
+        reasons.append("This sell is larger than all the liquidity CoinGecko reports for the token.")
+        hi = math.inf
     if reasons:
         confidence: Confidence = "low"
         lo, hi = min(lo, BAND_LOW[0]), max(hi, BAND_LOW[1])
@@ -84,6 +115,7 @@ def assess(
     else:
         confidence = "high"
 
-    # Selling never returns more than the on-screen value at the market price.
-    high_usd = min(output_usd * (1 + hi), paper_usd) if paper_usd > 0 else output_usd * (1 + hi)
+    # Selling returns at most the on-screen value, give or take the price error.
+    cap = paper_usd * (1 + BAND_PRICE[1]) if paper_usd > 0 else math.inf
+    high_usd = min(output_usd * (1 + hi), cap)
     return Assessment(confidence, output_usd * (1 + lo), max(high_usd, output_usd), tuple(reasons), approx)

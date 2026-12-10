@@ -42,7 +42,7 @@ DEFAULT_FEES = {
     "raydium-clmm": 0.0025,
     "orca": 0.003,
     "meteora": 0.0025,
-    "pumpswap": 0.0025,
+    "pumpswap": 0.003,  # flat rate; canonical pools use PUMPSWAP_TIERS_* (see pumpswap_fee)
 }
 FALLBACK_FEE = 0.003
 
@@ -71,6 +71,43 @@ def exit_side(pool: dict, mint: str) -> str | None:
 def exit_pool_addresses(listing: list[dict], mint: str, limit: int = 30) -> list[str]:
     """Addresses of pools where `mint` can be sold into an exit token."""
     return [p["attributes"]["address"] for p in listing if exit_side(p, mint)][:limit]
+
+
+# PumpSwap fees (pump.fun/docs/fees, updated 7 Dec 2026). Canonical pools (a coin
+# that graduated from the pump.fun bonding curve) charge a total fee tiered by
+# market cap = token price in the pool's quote asset x 1 billion tokens; every
+# other PumpSwap pool charges a flat 0.30%. Rows: (market cap upper bound, total fee).
+PUMPSWAP_TIERS_SOL = (
+    (420, 0.0125), (1470, 0.012), (2460, 0.0115), (3440, 0.011), (4420, 0.0105),
+    (9820, 0.010), (14740, 0.0095), (19650, 0.009), (24560, 0.0085), (29470, 0.008),
+    (34380, 0.0075), (39300, 0.007), (44210, 0.0065), (49120, 0.006), (54030, 0.0055),
+    (58940, 0.00525), (63860, 0.005), (68770, 0.00475), (73681, 0.0045), (78590, 0.00425),
+    (83500, 0.004), (88400, 0.00375), (93330, 0.0035), (98240, 0.00325), (math.inf, 0.003),
+)
+PUMPSWAP_TIERS_USDC = (
+    (59_000, 0.0125), (300_000, 0.012), (500_000, 0.0115), (700_000, 0.011), (900_000, 0.0105),
+    (2_000_000, 0.010), (3_000_000, 0.0095), (4_000_000, 0.009), (5_000_000, 0.0085),
+    (6_000_000, 0.008), (7_000_000, 0.0075), (8_000_000, 0.007), (9_000_000, 0.0065),
+    (10_000_000, 0.006), (11_000_000, 0.0055), (12_000_000, 0.0053), (13_000_000, 0.005),
+    (14_000_000, 0.0048), (15_000_000, 0.0045), (16_000_000, 0.0043), (17_000_000, 0.004),
+    (18_000_000, 0.0038), (19_000_000, 0.0035), (20_000_000, 0.0033), (math.inf, 0.003),
+)
+PUMPSWAP_FLAT_FEE = 0.003
+PUMP_SUPPLY = 1_000_000_000
+
+
+def pumpswap_fee(mint: str, quote_mint: str, price_in_quote: float) -> tuple[float, str]:
+    """Total PumpSwap fee for selling `mint` into `quote_mint`.
+
+    A pool is treated as canonical when the coin was minted by pump.fun (its
+    vanity mint address ends in "pump") and it trades against SOL or USDC. That
+    misses older pump.fun coins without the suffix; those get the flat fee.
+    """
+    tiers = {SOL: PUMPSWAP_TIERS_SOL, USDC: PUMPSWAP_TIERS_USDC}.get(quote_mint)
+    if tiers is None or not mint.endswith("pump") or price_in_quote <= 0:
+        return PUMPSWAP_FLAT_FEE, "pumpswap flat"
+    mcap = price_in_quote * PUMP_SUPPLY
+    return next(fee for bound, fee in tiers if mcap < bound), "pumpswap tier"
 
 
 def pool_fee(attrs: dict, dex: str) -> tuple[float, str]:
@@ -119,6 +156,8 @@ def build_pools(detail: list[dict], mint: str) -> list[BuiltPool]:
             a["base_token_price_quote_token"] if base_is_token else a["quote_token_price_base_token"]
         )
         fee, fee_src = pool_fee(a, dex)
+        if dex == "pumpswap" and fee_src in ("dex default", "fallback"):
+            fee, fee_src = pumpswap_fee(mint, via, tok_in_quote)
         pool = anchored_pool(
             a["address"], dex, tok_bal, q_bal, tok_in_quote, q_price, fee,
             concentrated=dex not in CONSTANT_PRODUCT_DEXES,

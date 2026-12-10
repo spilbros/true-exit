@@ -51,7 +51,8 @@ def anchored_pool(
 
     Concentrated liquidity: the balance ratio says nothing about the price (a pool
     whose price left its range holds only one token), so we build a virtual
-    constant-product pool with the same total value, split 50/50 at the price.
+    constant-product pool with the same total value, split 50/50 at the price,
+    but with no more quote than the pool actually holds.
     """
     if token_balance <= 0 or quote_balance <= 0 or token_price_in_quote <= 0:
         return Pool(address, dex, 0.0, 0.0, quote_price_usd, fee, concentrated)
@@ -66,12 +67,14 @@ def anchored_pool(
             fee=fee,
             concentrated=False,
         )
-    value_quote = token_balance * token_price_in_quote + quote_balance
+    # A pool can never pay a seller more quote than it holds: when the price sits
+    # near the top of the pool's ranges most of its value is the token itself.
+    quote_reserve = min((token_balance * token_price_in_quote + quote_balance) / 2, quote_balance)
     return Pool(
         address,
         dex,
-        token_reserve=value_quote / 2 / token_price_in_quote,
-        quote_reserve=value_quote / 2,
+        token_reserve=quote_reserve / token_price_in_quote,
+        quote_reserve=quote_reserve,
         quote_price_usd=quote_price_usd,
         fee=fee,
         concentrated=True,

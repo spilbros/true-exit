@@ -20,19 +20,40 @@ def run(pools, amount, **kw):
 
 
 def test_constant_product_route_is_high_confidence_with_tight_range():
-    split, a = run([bp(1_000_000, 100_000)], 10_000)
+    split, a = run([bp(1_000_000, 100_000)], 10_000)  # $1k into $200k of liquidity
+    ratio = 1_000 / 200_000
+    lo, hi = confidence.BAND_PRICE
     assert a.confidence == "high"
-    assert a.low_usd == pytest.approx(split.output_usd * 0.99)
-    assert a.high_usd == pytest.approx(split.output_usd * 1.01)
+    assert a.low_usd == pytest.approx(split.output_usd * (1 + lo - confidence.CP_DEPTH_SLOPE[0] * ratio))
+    assert a.high_usd == pytest.approx(split.output_usd * (1 + hi + confidence.CP_DEPTH_SLOPE[1] * ratio))
 
 
 def test_concentrated_or_two_hop_route_lowers_confidence_and_widens_range():
     split, a = run([bp(1_000_000, 100_000, concentrated=True)], 100_000)  # ~9% loss, below the paper cap
     assert a.confidence == "medium" and a.approx_share == pytest.approx(1.0)
-    assert a.high_usd == pytest.approx(split.output_usd * (1 + confidence.BAND_CONCENTRATED[1]))
+    ratio = 10_000 / 200_000
+    hi = confidence.BAND_PRICE[1] + confidence.CONCENTRATED_DEPTH_SLOPE * ratio
+    assert a.high_usd == pytest.approx(split.output_usd * (1 + hi))
     _, a2 = run([bp(1_000_000, 100_000, via=PUMP)], 10_000)
     assert a2.confidence == "medium"
     assert any("intermediate" in r for r in a2.reasons)
+
+
+def test_concentrated_upside_grows_with_size_relative_to_liquidity():
+    pools = [bp(1_000_000, 100_000, concentrated=True)]
+    widths = []
+    for amount in (1_000, 50_000, 300_000):
+        split, a = run(pools, amount)
+        widths.append(a.high_usd / split.output_usd - 1)
+    assert widths[0] < widths[1] < widths[2]
+    assert widths[0] == pytest.approx(confidence.BAND_PRICE[1], abs=0.001)  # tiny sell: price band only
+
+
+def test_oversized_sell_is_low_confidence_up_to_paper_value():
+    split, a = run([bp(1_000, 1_000)], 100_000)  # $10k paper into $2k of liquidity
+    assert a.confidence == "low"
+    assert any("larger than all the liquidity" in r for r in a.reasons)
+    assert a.high_usd == pytest.approx(10_000 * (1 + confidence.BAND_PRICE[1]))
 
 
 def test_small_approximated_share_keeps_high_confidence():
@@ -48,9 +69,9 @@ def test_stale_inputs_are_low_confidence():
     assert a.confidence == "low"
 
 
-def test_range_high_never_exceeds_paper_value():
+def test_range_high_never_exceeds_paper_value_plus_price_band():
     split, a = run([bp(1e12, 1e11)], 10)  # tiny sell into a huge pool: loss ~ fee only
-    assert a.high_usd <= 10 * 0.1 + 1e-9
+    assert a.high_usd <= 10 * 0.1 * (1 + confidence.BAND_PRICE[1]) + 1e-9
 
 
 def test_curve_sizes_span_position():

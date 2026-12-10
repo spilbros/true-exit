@@ -88,6 +88,14 @@ def test_anchored_concentrated_pool_ignores_balance_ratio():
     assert pool_output_usd(pool, 1) < 0.1
 
 
+def test_anchored_concentrated_pool_never_pays_more_quote_than_it_holds():
+    # Mostly-token CLMM pool: $2,825 of token, $1,033 of quote (seen on ai16z / SOL).
+    pool = anchored_pool("p", "orca", 28_250, 1_033, 0.1, 1.0, 0.003, concentrated=True)
+    assert pool.quote_reserve == pytest.approx(1_033)
+    assert pool.quote_reserve / pool.token_reserve == pytest.approx(0.1)  # still at the market price
+    assert pool_output_usd(pool, 1e12) < 1_033
+
+
 def test_anchored_pool_with_empty_side_is_unusable():
     pool = anchored_pool("p", "raydium", 0, 1_000, 0.1, 1.0, 0.0025, concentrated=False)
     assert optimal_split([pool], 100).output_usd == 0

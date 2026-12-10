@@ -6,12 +6,14 @@ from app.core.exit_model import Pool
 from app.core.pools import (
     SOL,
     USDC,
+    USDT,
     BuiltPool,
     build_pools,
     exit_pool_addresses,
     exit_side,
     liquidity_weighted_median_price,
     pool_fee,
+    pumpswap_fee,
     reconcile_prices,
 )
 
@@ -114,3 +116,23 @@ def test_reconcile_without_market_price_uses_liquidity_weighted_median():
 
 def test_reconcile_with_no_usable_pools_returns_empty():
     assert reconcile_prices([built(0, 0)], market_price_usd=None) == []
+
+
+PUMP_MINT = "NV2RYH954cTJ3ckFUpvfqaQXU4ARqqDH3562nFSpump"
+
+
+@pytest.mark.parametrize(
+    "mint, quote, price_in_quote, expected",
+    [
+        (PUMP_MINT, SOL, 100 / 1e9, (0.0125, "pumpswap tier")),  # mcap 100 SOL: first tier
+        (PUMP_MINT, SOL, 420 / 1e9, (0.012, "pumpswap tier")),  # bounds are exclusive at the top
+        (PUMP_MINT, SOL, 5_000 / 1e9, (0.010, "pumpswap tier")),  # 4420-9820 SOL
+        (PUMP_MINT, SOL, 200_000 / 1e9, (0.003, "pumpswap tier")),  # top tier
+        (PUMP_MINT, USDC, 1_500_000 / 1e9, (0.010, "pumpswap tier")),  # 1M-2M USDC
+        (PUMP_MINT, USDT, 1e-6, (0.003, "pumpswap flat")),  # no tier table for USDT
+        ("Aqdp7kBfi9aUmB5Eiu5ZFtM7TVFMnaUjuYTet1hhKAtj", SOL, 1e-6, (0.003, "pumpswap flat")),
+    ],
+)
+def test_pumpswap_fee(mint, quote, price_in_quote, expected):
+    fee, src = pumpswap_fee(mint, quote, price_in_quote)
+    assert (round(fee, 6), src) == expected

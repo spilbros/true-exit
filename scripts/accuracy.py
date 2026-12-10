@@ -1,0 +1,337 @@
+"""Accuracy run: TrueExit's exit model vs live Jupiter quotes on a sample of tokens.
+
+Usage:
+    python scripts/accuracy.py [--tokens N] [--offset K] [--out PATH]
+    python scripts/accuracy.py --report PATH      # re-summarise a saved run
+
+Samples Solana tokens from CoinGecko's top and trending pools, sells
+$20 / $100 / $1k / $5k / $20k of each through the model and through Jupiter's
+router, and saves every row to JSON (data/accuracy/<timestamp>.json by default).
+
+The $20 sell isolates the reference-price error: price impact is negligible
+there, so model/Jupiter - 1 at $20 is how far CoinGecko's price sits from the
+price Jupiter can actually fill at. Larger sizes add the depth (impact) error.
+
+Reads COINGECKO_API_KEY from the environment or from .env in the repo root.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import math
+import statistics
+import sys
+import time
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+import httpx
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "backend"))
+
+from app.clients.coingecko import NETWORK, CoinGeckoClient  # noqa: E402
+from app.config import coingecko_api_key, data_dir  # noqa: E402
+from app.core.confidence import assess  # noqa: E402
+from app.core.exit_model import optimal_split, pool_output_usd  # noqa: E402
+from app.core.pools import CASH_MINTS, INTERMEDIATE_MINTS, USDC  # noqa: E402
+from app.services.liquidity import load_token_liquidity  # noqa: E402
+
+JUP_QUOTE = "https://lite-api.jup.ag/swap/v1/quote"
+USDC_DECIMALS = 6
+SIZES_USD = (20, 100, 1_000, 5_000, 20_000)
+MIN_POOL_RESERVE_USD = 5_000  # skip sample pools thinner than this: nothing to measure
+SKIP_MINTS = CASH_MINTS | INTERMEDIATE_MINTS
+PAGES = 8  # 20 pools per page from each listing
+
+
+@dataclass
+class Row:
+    mint: str
+    symbol: str
+    size_usd: float
+    price_usd: float | None
+    exit_liquidity_usd: float
+    volume_24h_usd: float | None
+    share_cp: float  # share of model output from constant-product pools
+    share_clmm: float  # ... from concentrated (CLMM/DLMM/unknown) pools
+    share_two_hop: float  # ... routed through an intermediate token
+    n_pools: int
+    confidence: str
+    model_usd: float
+    low_usd: float
+    high_usd: float
+    jup_usd: float | None
+    jup_impact_pct: float | None
+    jup_dexes: list[str]
+    jup_lag_s: float  # seconds between the CoinGecko snapshot and the Jupiter quote
+    model_fee: float  # output-weighted pool fee the model applied
+    model_dexes: dict[str, float]  # output share per DEX in the model's split
+    jup_pools: list[str]  # pool addresses (ammKey) on Jupiter's route
+    model_pools: list[dict]  # pools the model routed through: address, dex, liquidity, share
+    jup_half_spread: float | None = None  # Jupiter: (buy - sell) / (buy + sell) at $20, ~ all-in fee
+    price_vs_mid: float | None = None  # CoinGecko price / Jupiter mid price - 1
+
+    @property
+    def diff_pct(self) -> float | None:
+        return (self.model_usd / self.jup_usd - 1) * 100 if self.jup_usd else None
+
+    @property
+    def in_range(self) -> bool | None:
+        return self.low_usd <= self.jup_usd <= self.high_usd if self.jup_usd else None
+
+
+def _token_of(pool: dict) -> str | None:
+    rel = pool["relationships"]
+    base = rel["base_token"]["data"]["id"].removeprefix(f"{NETWORK}_")
+    quote = rel["quote_token"]["data"]["id"].removeprefix(f"{NETWORK}_")
+    if base in SKIP_MINTS and quote in SKIP_MINTS:
+        return None
+    return quote if base in SKIP_MINTS else base
+
+
+async def sample_tokens(cg: CoinGeckoClient, limit: int, offset: int = 0) -> list[str]:
+    """Distinct non-cash tokens from top-volume and trending Solana pools, interleaved
+    so the sample mixes large caps with smaller, newer tokens."""
+    sources = [
+        ("/networks/solana/pools", {"page": p, "sort": "h24_volume_usd_desc"}) for p in range(1, PAGES + 1)
+    ] + [("/networks/solana/trending_pools", {"page": p}) for p in range(1, PAGES + 1)]
+    pages = await asyncio.gather(*(cg._get(path, params) for path, params in sources))
+    top = [p for d in pages[:PAGES] for p in d["data"]]
+    trending = [p for d in pages[PAGES:] for p in d["data"]]
+    out: list[str] = []
+    for i in range(max(len(top), len(trending))):
+        for lst in (top, trending):
+            if i >= len(lst):
+                continue
+            p = lst[i]
+            if float(p["attributes"].get("reserve_in_usd") or 0) < MIN_POOL_RESERVE_USD:
+                continue
+            mint = _token_of(p)
+            if mint and mint not in out:
+                out.append(mint)
+    return out[offset : offset + limit]
+
+
+async def jupiter_quote(
+    http: httpx.AsyncClient, input_mint: str, output_mint: str, raw: int
+) -> tuple[int | None, float | None, list[str], list[str]]:
+    """Raw outAmount, price impact in percent, DEX labels and pool addresses on the route."""
+    for attempt in range(4):
+        try:
+            r = await http.get(
+                JUP_QUOTE,
+                params={"inputMint": input_mint, "outputMint": output_mint, "amount": raw, "slippageBps": 50},
+            )
+        except httpx.HTTPError:
+            await asyncio.sleep(1 + attempt)
+            continue
+        if r.status_code == 429:
+            await asyncio.sleep(2 * (attempt + 1))
+            continue
+        if r.status_code != 200:
+            return None, None, [], []
+        d = r.json()
+        steps = [s.get("swapInfo") or {} for s in d.get("routePlan") or []]
+        dexes = sorted({s.get("label", "?") for s in steps})
+        impact = d.get("priceImpactPct")
+        return int(d["outAmount"]), float(impact) * 100 if impact else None, dexes, [s.get("ammKey", "") for s in steps]
+    return None, None, [], []
+
+
+async def measure(cg: CoinGeckoClient, http: httpx.AsyncClient, mint: str) -> list[Row]:
+    token = await cg.token(mint)
+    price = float(token["price_usd"]) if token.get("price_usd") else None
+    liq = await load_token_liquidity(cg, mint, price)
+    if not liq.pools:
+        return []
+    snap = time.monotonic()
+    ref = price or liq.pools[0].spot_price_usd
+    decimals = int(token["decimals"])
+    pools = [b.pool for b in liq.pools]
+    rows: list[Row] = []
+    jup_sell_px: float | None = None
+    for usd in SIZES_USD:
+        amount = usd / ref
+        split = optimal_split(pools, amount)
+        a = assess(
+            liq.pools, split.amounts, split.output_usd, usd,
+            has_market_price=price is not None, volume_24h_usd=liq.volume_24h_usd,
+        )
+        outs = [pool_output_usd(p, x) for p, x in zip(pools, split.amounts)]
+        tot = sum(outs) or 1.0
+        out_raw, impact, dexes, amm_keys = await jupiter_quote(http, mint, USDC, int(amount * 10**decimals))
+        jup_usd = out_raw / 10**USDC_DECIMALS if out_raw else None
+        if usd == SIZES_USD[0] and jup_usd:
+            jup_sell_px = jup_usd / amount
+        rows.append(Row(
+            mint=mint, symbol=token.get("symbol") or "?", size_usd=usd, price_usd=price,
+            exit_liquidity_usd=sum(p.liquidity_usd for p in pools), volume_24h_usd=liq.volume_24h_usd,
+            share_cp=sum(o for b, o in zip(liq.pools, outs) if not b.two_hop and not b.pool.concentrated) / tot,
+            share_clmm=sum(o for b, o in zip(liq.pools, outs) if not b.two_hop and b.pool.concentrated) / tot,
+            share_two_hop=sum(o for b, o in zip(liq.pools, outs) if b.two_hop) / tot,
+            n_pools=len(pools), confidence=a.confidence, model_usd=split.output_usd,
+            low_usd=a.low_usd, high_usd=a.high_usd, jup_usd=jup_usd, jup_impact_pct=impact,
+            jup_dexes=dexes, jup_lag_s=round(time.monotonic() - snap, 2),
+            model_fee=sum(o / tot * p.fee for p, o in zip(pools, outs)),
+            jup_pools=amm_keys,
+            model_pools=[{"address": p.address, "dex": p.dex, "liquidity_usd": round(p.liquidity_usd),
+                          "concentrated": p.concentrated, "share": round(o / tot, 4)}
+                         for p, o in zip(pools, outs) if o / tot > 0.001],
+            model_dexes={d: round(sum(o for p, o in zip(pools, outs) if p.dex == d) / tot, 3)
+                         for d in sorted({p.dex for p, o in zip(pools, outs) if o / tot > 0.01})},
+        ))
+    # A small buy next to the small sell: half the spread between the two fill prices
+    # is the real all-in fee, their geometric mean the real mid price. Neither
+    # depends on CoinGecko.
+    small = SIZES_USD[0]
+    bought_raw, _, _, _ = await jupiter_quote(http, USDC, mint, small * 10**USDC_DECIMALS)
+    if bought_raw and jup_sell_px:
+        buy_px = small / (bought_raw / 10**decimals)
+        half_spread = (buy_px - jup_sell_px) / (buy_px + jup_sell_px)
+        mid = math.sqrt(buy_px * jup_sell_px)
+        for r in rows:
+            r.jup_half_spread = half_spread
+            r.price_vs_mid = ref / mid - 1
+    return rows
+
+
+def pool_class(r: dict) -> str:
+    if r["share_two_hop"] > 0.10:
+        return "two-hop"
+    if r["share_clmm"] > 0.10:
+        return "concentrated" if r["share_cp"] < 0.50 else "mixed"
+    return "constant-product"
+
+
+def _q(xs: list[float], q: float) -> float:
+    xs = sorted(xs)
+    return xs[min(len(xs) - 1, max(0, round(q * (len(xs) - 1))))]
+
+
+UNSELLABLE_SHARE = 0.10  # both model and Jupiter return under 10% of paper value
+
+
+def summarise(rows: list[dict]) -> None:
+    quoted = [r for r in rows if r["jup_usd"]]
+    # Both sides agree the position can't be sold; a ratio of two near-zero numbers
+    # (e.g. $0.73 vs $0.03 for $20) is noise, so these are counted, not scored.
+    unsellable = [r for r in quoted
+                  if max(r["model_usd"], r["jup_usd"]) < UNSELLABLE_SHARE * r["size_usd"]]
+    ok = [r for r in quoted if r not in unsellable]
+    for r in ok:
+        r["diff"] = (r["model_usd"] / r["jup_usd"] - 1) * 100
+        r["in_range"] = r["low_usd"] <= r["jup_usd"] <= r["high_usd"]
+    tokens = {r["mint"] for r in rows}
+    print(f"\n{len(tokens)} tokens, {len(rows)} sells, {len(quoted)} with a Jupiter quote, "
+          f"{len(unsellable)} where both say it can't be sold (not scored)\n")
+
+    def line(label: str, rs: list[dict]) -> None:
+        if not rs:
+            return
+        d = [r["diff"] for r in rs]
+        print(
+            f"{label:28} n={len(rs):4}  median {statistics.median(d):+6.2f}%  "
+            f"|median| {statistics.median(abs(x) for x in d):5.2f}%  "
+            f"p10 {_q(d, .1):+6.2f}%  p90 {_q(d, .9):+6.2f}%  "
+            f"in range {sum(r['in_range'] for r in rs) / len(rs) * 100:4.0f}%"
+        )
+
+    print("model / Jupiter - 1 (positive = model too optimistic)")
+    line("all", ok)
+    for size in SIZES_USD:
+        line(f"size ${size:,}", [r for r in ok if r["size_usd"] == size])
+    for cls in ("constant-product", "mixed", "concentrated", "two-hop"):
+        line(f"class {cls}", [r for r in ok if pool_class(r) == cls])
+    for conf in ("high", "medium", "low"):
+        line(f"confidence {conf}", [r for r in ok if r["confidence"] == conf])
+
+    # Depth error: diff at size minus diff at $20 for the same token (removes the price offset).
+    base = {r["mint"]: r["diff"] for r in ok if r["size_usd"] == SIZES_USD[0]}
+    print("\ndepth error = diff(size) - diff($20), same token")
+    for cls in ("constant-product", "mixed", "concentrated", "two-hop"):
+        for size in SIZES_USD[1:]:
+            d = [r["diff"] - base[r["mint"]] for r in ok
+                 if r["size_usd"] == size and r["mint"] in base and pool_class(r) == cls]
+            if d:
+                print(f"{cls:18} ${size:>6,}  n={len(d):3}  median {statistics.median(d):+6.2f}%  "
+                      f"p10 {_q(d, .1):+6.2f}%  p90 {_q(d, .9):+6.2f}%")
+
+    # Decompose the $20 error: fee the model applied vs Jupiter's half-spread, and
+    # CoinGecko's price vs Jupiter's mid price.
+    small = [r for r in ok if r["size_usd"] == SIZES_USD[0] and r.get("jup_half_spread") is not None]
+    if small:
+        print("\n$20 decomposition (per token)")
+        fee_gap = [(r["jup_half_spread"] - r["model_fee"]) * 100 for r in small]
+        px = [r["price_vs_mid"] * 100 for r in small]
+        print(f"  real fee - model fee     median {statistics.median(fee_gap):+6.2f}%  "
+              f"p10 {_q(fee_gap, .1):+6.2f}%  p90 {_q(fee_gap, .9):+6.2f}%")
+        print(f"  CG price / Jupiter mid   median {statistics.median(px):+6.2f}%  "
+              f"p10 {_q(px, .1):+6.2f}%  p90 {_q(px, .9):+6.2f}%")
+        by_dex: dict[str, list[float]] = {}
+        for r in small:
+            top = max(r["model_dexes"], key=r["model_dexes"].get) if r["model_dexes"] else "?"
+            if r["model_dexes"].get(top, 0) >= 0.7:
+                by_dex.setdefault(top, []).append(r)
+        print("  tokens dominated (>=70%) by one DEX in the model:")
+        for dex, rs in sorted(by_dex.items(), key=lambda kv: -len(kv[1])):
+            print(f"    {dex:16} n={len(rs):3}  model fee {statistics.median(r['model_fee'] for r in rs)*100:5.2f}%  "
+                  f"real half-spread {statistics.median(r['jup_half_spread'] for r in rs)*100:5.2f}%  "
+                  f"price offset {statistics.median(r['price_vs_mid'] for r in rs)*100:+5.2f}%  "
+                  f"$20 diff {statistics.median(r['diff'] for r in rs):+5.2f}%")
+
+    worst = sorted(ok, key=lambda r: abs(r["diff"]), reverse=True)[:12]
+    print("\nworst rows")
+    for r in worst:
+        print(f"  {r['symbol'][:10]:10} ${r['size_usd']:>6,}  {r['diff']:+7.2f}%  {pool_class(r):16} "
+              f"liq ${r['exit_liquidity_usd']:>12,.0f}  jup via {','.join(r['jup_dexes'])[:50]}")
+    missing = [r for r in rows if not r["jup_usd"]]
+    if missing:
+        print(f"\nno Jupiter quote: {len(missing)} sells ({len({r['mint'] for r in missing})} tokens)")
+
+
+async def run(n_tokens: int, offset: int, out: Path) -> None:
+    rows: list[dict] = []
+    async with CoinGeckoClient(coingecko_api_key()) as cg, httpx.AsyncClient(timeout=20) as http:
+        mints = await sample_tokens(cg, n_tokens, offset)
+        print(f"sampled {len(mints)} tokens")
+        for i, mint in enumerate(mints, 1):
+            try:
+                rs = await measure(cg, http, mint)
+            except Exception as e:  # one bad token must not end the run
+                print(f"[{i}/{len(mints)}] {mint} error: {type(e).__name__} {e}")
+                continue
+            for r in rs:
+                rows.append(asdict(r) | {"diff_pct": r.diff_pct})
+            if rs:
+                d = " ".join(f"{x.diff_pct:+.1f}" if x.diff_pct is not None else "n/a" for x in rs)
+                print(f"[{i}/{len(mints)}] {rs[0].symbol[:12]:12} {rs[0].confidence:6} {d}")
+            else:
+                print(f"[{i}/{len(mints)}] {mint} no exit pools")
+        calls = cg.calls
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps({"created": datetime.now(UTC).isoformat(), "coingecko_calls": calls,
+                               "sizes_usd": SIZES_USD, "rows": rows}, indent=1))
+    print(f"\nsaved {out}  (CoinGecko calls: {calls})")
+    summarise(rows)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--tokens", type=int, default=60)
+    ap.add_argument("--offset", type=int, default=0, help="skip the first N sampled tokens (holdout runs)")
+    ap.add_argument("--out", type=Path)
+    ap.add_argument("--report", type=Path, help="summarise a saved run instead of measuring")
+    args = ap.parse_args()
+    if args.report:
+        summarise(json.loads(args.report.read_text())["rows"])
+        return
+    out = args.out or data_dir() / "accuracy" / f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}.json"
+    asyncio.run(run(args.tokens, args.offset, out))
+
+
+if __name__ == "__main__":
+    main()
