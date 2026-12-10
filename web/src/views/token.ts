@@ -27,7 +27,11 @@ export function renderToken(view: HTMLElement, mint: string): Cleanup {
       <div class="flex flex-wrap gap-2" role="group" aria-label="Preset sizes">
         ${PRESETS.map((p) => `<button type="button" class="btn btn-ghost num px-3 py-2.5 text-sm" data-preset="${p}">${usd(p, { compact: true })}</button>`).join("")}
       </div>
-      <button type="button" class="btn btn-ghost ml-auto px-3 py-2.5 text-sm" data-share>Copy link</button>
+      <div class="ml-auto flex gap-2">
+        <a class="btn btn-ghost px-3 py-2.5 text-sm" target="_blank" rel="noopener" title="This check as a Solana Blink: post the link on X and it opens as an interactive card"
+          href="https://dial.to/?action=${encodeURIComponent(`solana-action:${location.origin}/api/actions/token/${mint}`)}">Blink ↗</a>
+        <button type="button" class="btn btn-ghost px-3 py-2.5 text-sm" data-share>Copy link</button>
+      </div>
     </form>
     <p data-size-error class="mt-2 hidden text-sm loss" role="alert"></p>
     <div data-body class="mt-10"></div>`;

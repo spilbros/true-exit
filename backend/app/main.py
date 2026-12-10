@@ -11,13 +11,16 @@ from contextlib import asynccontextmanager
 from pathlib import Path as FilePath
 
 import httpx
-from fastapi import FastAPI, HTTPException, Path, Query
+from fastapi import FastAPI, HTTPException, Path, Query, Request
+from fastapi.responses import JSONResponse, RedirectResponse, Response
+
+from app.actions import blink
 
 from app.clients.cache import TTLCache
 from app.clients.coingecko import CoinGeckoClient
 from app.clients.jupiter import JupiterClient
 from app.clients.solana_rpc import SolanaRPC
-from app.config import coingecko_api_key, data_dir, examples_refresh_hours, solana_rpc_url
+from app.config import coingecko_api_key, data_dir, examples_refresh_hours, public_base_url, solana_rpc_url
 from app.schemas import Examples, PortfolioReport, Resolved, SellQuote, TradeCheckReport
 from app.services import demo_finder
 from app.services import token as token_service
@@ -166,3 +169,79 @@ def accuracy() -> dict:
         return json.loads(ACCURACY_FILE.read_text())
     except (OSError, ValueError) as e:
         raise HTTPException(404, "No accuracy run has been published yet.") from e
+
+
+# --- Solana Actions (Blink): "Check before you buy" ------------------------------
+ACTION_PATHS = ("/api/actions", "/actions.json", "/api/actions.json")
+BLINK_DEFAULT_USD = 100.0
+
+
+@app.middleware("http")
+async def actions_cors(request: Request, call_next):
+    """Blink clients call from any origin; the spec wants these headers on every action response."""
+    if not request.url.path.startswith(ACTION_PATHS):
+        return await call_next(request)
+    if request.method == "OPTIONS":
+        return Response(status_code=200, headers=blink.CORS_HEADERS)
+    response = await call_next(request)
+    response.headers.update(blink.CORS_HEADERS)
+    return response
+
+
+def _base_url(request: Request) -> str:
+    return public_base_url() or f"{request.url.scheme}://{request.headers.get('host', request.url.netloc)}"
+
+
+def _action_error(status: int, message: str) -> JSONResponse:
+    return JSONResponse(blink.error(message), status_code=status)
+
+
+async def _blink_check(mint: str, usd: float) -> TradeCheckReport | JSONResponse:
+    if not SOLANA_ADDRESS.match(mint):
+        return _action_error(422, "Not a valid Solana token address.")
+    if not 0 < usd <= 10_000_000:
+        return _action_error(422, "Enter a buy size between $1 and $10,000,000.")
+    try:
+        return await _run(f"blink {mint}", token_service.trade_check, mint, usd)
+    except HTTPException as e:
+        return _action_error(e.status_code, str(e.detail))
+
+
+@app.get("/api/actions.json")
+def actions_json() -> dict:
+    return blink.actions_json()
+
+
+@app.get("/api/actions/token/{mint}")
+async def blink_intro(request: Request, mint: str) -> Response:
+    report = await _blink_check(mint, BLINK_DEFAULT_USD)
+    if isinstance(report, JSONResponse):
+        return report
+    return JSONResponse(blink.intro_action(_base_url(request), report))
+
+
+@app.post("/api/actions/token/{mint}")
+async def blink_run(request: Request, mint: str, usd: str = Query(...)) -> Response:
+    try:
+        amount = float(usd.replace(",", "").replace("$", ""))
+    except ValueError:
+        return _action_error(422, "Enter the buy size as a number, e.g. 500.")
+    report = await _blink_check(mint, amount)
+    if isinstance(report, JSONResponse):
+        return report
+    log.info("blink %s $%.0f", mint, amount)
+    return JSONResponse(blink.post_response(blink.result_action(_base_url(request), report, amount)))
+
+
+@app.post("/api/actions/open/{mint}")
+def blink_open(request: Request, mint: str, usd: float = Query(BLINK_DEFAULT_USD, gt=0)) -> dict:
+    """external-link button: where the full report lives."""
+    _check_address(mint)
+    return {"type": "external-link", "externalLink": f"{_base_url(request)}/token/{mint}?usd={usd:g}"}
+
+
+@app.get("/api/actions/open/{mint}")
+def blink_open_redirect(request: Request, mint: str, usd: float = Query(BLINK_DEFAULT_USD, gt=0)) -> Response:
+    """Same link for clients that open the href directly."""
+    _check_address(mint)
+    return RedirectResponse(f"{_base_url(request)}/token/{mint}?usd={usd:g}", status_code=302)

@@ -41,3 +41,9 @@ def examples_refresh_hours() -> float:
 def data_dir() -> Path:
     """Where the SQLite cache lives: $DATA_DIR (set in the Docker image) or ./data in the repo."""
     return Path(os.environ.get("DATA_DIR") or Path(__file__).resolve().parents[2] / "data")
+
+
+def public_base_url() -> str | None:
+    """https://$PUBLIC_DOMAIN when deployed behind the gateway; None locally (use the request's host)."""
+    domain = os.environ.get("PUBLIC_DOMAIN") or _from_dotenv("PUBLIC_DOMAIN")
+    return f"https://{domain}" if domain else None
