@@ -223,7 +223,7 @@ function detail(h: Holding): string {
     return `<div class="space-y-5 px-3 pb-8 pt-2">
       ${links}
       <p class="text-ink">${esc(h.status_detail ?? "No exit data for this token.")}</p>
-      ${h.status === "jupiter_only" ? `<p><a class="btn btn-ghost" href="${esc(jupiterSwapUrl("sell", h.mint))}" target="_blank" rel="noopener">Sell on Jupiter ↗</a></p>` : ""}
+      ${h.status === "jupiter_only" ? `<p><a class="btn btn-ghost px-4 py-2 text-sm" href="${esc(jupiterSwapUrl("sell", h.mint))}" target="_blank" rel="noopener">Sell on Jupiter ↗</a></p>` : ""}
       ${h.flags.length ? flagList(h.flags) : ""}
     </div>`;
   }

@@ -167,6 +167,19 @@ export interface Resolved {
   symbol: string | null;
 }
 
+export interface Example {
+  wallet: string;
+  scenario: "stuck" | "blocked" | "liquid" | null;
+  title: string | null;
+  paper_usd: number | null;
+  receive_usd: number | null;
+  loss_pct: number | null;
+}
+export interface Examples {
+  generated_at: string | null;
+  examples: Example[];
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -198,6 +211,7 @@ async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
 }
 
 export const api = {
+  examples: () => get<Examples>("/api/examples"),
   resolve: (address: string) => get<Resolved>(`/api/resolve/${encodeURIComponent(address)}`),
   portfolio: (wallet: string) => get<PortfolioReport>(`/api/portfolio/${encodeURIComponent(wallet)}`),
   check: (mint: string, usd: number, signal?: AbortSignal) =>

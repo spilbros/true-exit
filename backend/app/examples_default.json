@@ -1,0 +1,10 @@
+{
+ "generated_at": null,
+ "examples": [
+  {"wallet": "46pEMbcvhaDhGfCrffh8aCxgHpFvfbR3QTH8CickEC9q", "scenario": "stuck", "title": "Worth a lot on paper, thin pools behind it", "paper_usd": null, "receive_usd": null, "loss_pct": null},
+  {"wallet": "3ysbi5yraecE3Sc6LHDBK8vvJYvYRMHBu7FXUNa4n5pg", "scenario": "blocked", "title": "Holds tokens Jupiter won't trade", "paper_usd": null, "receive_usd": null, "loss_pct": null},
+  {"wallet": "7YzAoBQMDFbMxxGZVBt1YZqARcF9oGkpUMVuMLpbGbGc", "scenario": "liquid", "title": "A mostly liquid portfolio", "paper_usd": null, "receive_usd": null, "loss_pct": null},
+  {"wallet": "5D4nTsG2EtLNQnfktuqTa7NAAyNBNYPr3K4Yy1RQ52Vk", "scenario": null, "title": null, "paper_usd": null, "receive_usd": null, "loss_pct": null},
+  {"wallet": "7yJ7dTFhABc5c75QFpkuYNh5TTnA7UyULLJkMV6LWZ77", "scenario": null, "title": null, "paper_usd": null, "receive_usd": null, "loss_pct": null}
+ ]
+}

@@ -189,3 +189,18 @@ class Resolved(BaseModel):
     address: str
     kind: Literal["token", "wallet"]
     symbol: str | None = None
+
+
+class Example(BaseModel):
+    wallet: str
+    scenario: Literal["stuck", "blocked", "liquid"] | None = None
+    title: str | None = None
+    # Figures from the last refresh; None for the built-in fallback list.
+    paper_usd: float | None = None
+    receive_usd: float | None = None
+    loss_pct: float | None = None
+
+
+class Examples(BaseModel):
+    generated_at: str | None  # None: built-in list, no figures
+    examples: list[Example]

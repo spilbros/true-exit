@@ -29,6 +29,15 @@ def solana_rpc_url() -> str:
     return os.environ.get("SOLANA_RPC_URL") or _from_dotenv("SOLANA_RPC_URL") or "https://api.mainnet-beta.solana.com"
 
 
+def examples_refresh_hours() -> float:
+    """How often the API re-discovers example wallets; 0 (default) keeps the built-in list.
+    A refresh costs about 1,100 CoinGecko calls, so it is opt-in."""
+    try:
+        return float(os.environ.get("EXAMPLES_REFRESH_HOURS") or 0)
+    except ValueError:
+        return 0.0
+
+
 def data_dir() -> Path:
     """Where the SQLite cache lives: $DATA_DIR (set in the Docker image) or ./data in the repo."""
     return Path(os.environ.get("DATA_DIR") or Path(__file__).resolve().parents[2] / "data")
