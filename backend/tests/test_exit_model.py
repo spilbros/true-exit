@@ -97,3 +97,19 @@ def test_loss_pct():
     assert loss_pct(1_000, 0.1, 95) == pytest.approx(5.0)
     assert loss_pct(0, 0.1, 0) == 0
     assert math.isclose(loss_pct(10, 1.0, 10), 0.0, abs_tol=1e-12)
+
+
+def test_max_amount_within_loss_hits_the_budget():
+    from app.core.exit_model import max_amount_within_loss
+
+    pools = [cp(1_000_000, 100_000), cp(500_000, 50_000, fee=0.01)]
+    price = 0.1
+    amount = max_amount_within_loss(pools, price, 3.0)
+    assert loss_pct(amount, price, optimal_split(pools, amount).output_usd) == pytest.approx(3.0, abs=1e-6)
+
+
+def test_max_amount_within_loss_is_zero_when_fees_exceed_budget():
+    from app.core.exit_model import max_amount_within_loss
+
+    assert max_amount_within_loss([cp(1_000_000, 100_000, fee=0.02)], 0.1, 1.0) == 0.0
+    assert max_amount_within_loss([], 0.1, 5.0) == 0.0

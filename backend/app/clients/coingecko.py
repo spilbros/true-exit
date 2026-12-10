@@ -1,6 +1,8 @@
-"""Async CoinGecko onchain (GeckoTerminal) API client with a call counter.
+"""Async CoinGecko onchain (GeckoTerminal) API client with a TTL cache and call counters.
 
-Only endpoints verified against live responses are wrapped here.
+Only endpoints verified against live responses are wrapped here. `calls` counts
+requests that reached CoinGecko, `cache_hits` those answered from the cache; use
+one client per user request to log the cost of that request.
 """
 
 from __future__ import annotations
@@ -10,20 +12,43 @@ from typing import Any
 
 import httpx
 
+from app.clients.cache import TTLCache, cache_key
+
 BASE_URL = "https://pro-api.coingecko.com/api/v3/onchain"
 NETWORK = "solana"
 POOLS_MULTI_MAX = 30  # addresses per /pools/multi call
+TOP_HOLDERS_MAX = 40  # Solana limit for /top_holders
+
+# Cache lifetimes in seconds. Prices and pool balances move fast; token security
+# data (authorities, holder distribution) is refreshed by CoinGecko about daily.
+TTL_MARKET = 60
+TTL_HOLDERS = 30 * 60
+TTL_TOKEN_INFO = 6 * 3600
+TTL_LIQUIDITY_EVENTS = 10 * 60
+
+
+class NotTracked(Exception):
+    """CoinGecko does not track this data for the pool's DEX (HTTP 400)."""
 
 
 class CoinGeckoClient:
-    def __init__(self, api_key: str, *, concurrency: int = 8, timeout: float = 20.0) -> None:
+    def __init__(
+        self,
+        api_key: str,
+        *,
+        cache: TTLCache | None = None,
+        concurrency: int = 8,
+        timeout: float = 20.0,
+    ) -> None:
         self._http = httpx.AsyncClient(
             base_url=BASE_URL,
             headers={"x-cg-pro-api-key": api_key, "accept": "application/json"},
             timeout=timeout,
         )
         self._sem = asyncio.Semaphore(concurrency)
+        self._cache = cache
         self.calls = 0
+        self.cache_hits = 0
 
     async def __aenter__(self) -> CoinGeckoClient:
         return self
@@ -34,7 +59,19 @@ class CoinGeckoClient:
     async def aclose(self) -> None:
         await self._http.aclose()
 
-    async def _get(self, path: str, params: dict[str, Any] | None = None) -> dict:
+    async def _get(self, path: str, params: dict[str, Any] | None = None, *, ttl: float = TTL_MARKET) -> dict:
+        key = cache_key(path, params)
+        if self._cache is not None:
+            hit = self._cache.get(key)
+            if hit is not None:
+                self.cache_hits += 1
+                return hit
+        data = await self._fetch(path, params)
+        if self._cache is not None:
+            self._cache.set(key, data, ttl)
+        return data
+
+    async def _fetch(self, path: str, params: dict[str, Any] | None) -> dict:
         delay = 1.0
         for attempt in range(4):
             async with self._sem:
@@ -80,9 +117,37 @@ class CoinGeckoClient:
         )
         return d["data"]["attributes"]
 
-    async def top_holders(self, mint: str) -> list[dict]:
-        d = await self._get(f"/networks/{NETWORK}/tokens/{mint}/top_holders")
+    async def token_info(self, mint: str) -> dict:
+        """Security and holder data: mint_authority, freeze_authority ("yes"/"no"),
+        holders.count / distribution_percentage (includes LP accounts), is_honeypot,
+        developer_holding_percentage, gt_score."""
+        d = await self._get(f"/networks/{NETWORK}/tokens/{mint}/info", ttl=TTL_TOKEN_INFO)
+        return d["data"]["attributes"]
+
+    async def top_holders(self, mint: str, holders: int = TOP_HOLDERS_MAX) -> list[dict]:
+        """Largest holders: rank, address, label (e.g. "LP" or None), amount, percentage, value."""
+        d = await self._get(
+            f"/networks/{NETWORK}/tokens/{mint}/top_holders", params={"holders": holders}, ttl=TTL_HOLDERS
+        )
         return d["data"]["attributes"]["holders"]
+
+    async def liquidity_events(self, pool: str, per_page: int = 50) -> list[dict]:
+        """Recent add/remove liquidity events, newest first.
+
+        On Solana CoinGecko tracks these for pumpswap pools only; other DEXes
+        answer HTTP 400, raised here as NotTracked.
+        """
+        try:
+            d = await self._get(
+                f"/networks/{NETWORK}/pools/{pool}/liquidity_events",
+                params={"per_page": per_page},
+                ttl=TTL_LIQUIDITY_EVENTS,
+            )
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code == 400:
+                raise NotTracked(pool) from e
+            raise
+        return d["data"]
 
     async def trending_pools(self, page: int = 1) -> list[dict]:
         d = await self._get(f"/networks/{NETWORK}/trending_pools", params={"page": page})

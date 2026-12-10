@@ -22,3 +22,8 @@ def coingecko_api_key() -> str:
     if not key:
         raise RuntimeError("COINGECKO_API_KEY is not set (environment or .env)")
     return key
+
+
+def data_dir() -> Path:
+    """Where the SQLite cache lives: $DATA_DIR (set in the Docker image) or ./data in the repo."""
+    return Path(os.environ.get("DATA_DIR") or Path(__file__).resolve().parents[2] / "data")

@@ -102,6 +102,11 @@ def _amount_at_marginal(pool: Pool, marginal: float) -> float:
     return max(0.0, q)
 
 
+# Bisection steps on a log-price interval of 1e12: after ~60 steps the interval
+# is below float precision, so 80 is exact for practical purposes.
+_SPLIT_ITERATIONS = 80
+
+
 @dataclass(frozen=True)
 class SplitResult:
     amounts: tuple[float, ...]  # tokens routed to each pool, same order as input
@@ -118,7 +123,7 @@ def optimal_split(pools: list[Pool], amount: float) -> SplitResult:
     # monotonically decreasing in the marginal price.
     hi = max(_marginal_at_zero(p) for p in usable)
     lo = hi * 1e-12
-    for _ in range(200):
+    for _ in range(_SPLIT_ITERATIONS):
         mid = math.sqrt(lo * hi)
         routed = sum(_amount_at_marginal(p, mid) for p in usable)
         if routed > amount:
@@ -141,3 +146,30 @@ def loss_pct(amount: float, price_usd: float, output_usd: float) -> float:
     if paper <= 0:
         return 0.0
     return (1 - output_usd / paper) * 100
+
+
+def max_amount_within_loss(pools: list[Pool], price_usd: float, max_loss_pct: float) -> float:
+    """Largest token amount that can be sold losing at most `max_loss_pct` percent.
+
+    Loss grows monotonically with size (each extra token sells at a lower marginal
+    price), so we bisect on the amount. Returns 0 when even a tiny sell loses
+    more than that (e.g. pool fees above the threshold).
+    """
+    usable = [p for p in pools if p.token_reserve > 0 and p.quote_reserve > 0]
+    if not usable or price_usd <= 0:
+        return 0.0
+
+    def loss(amount: float) -> float:
+        return loss_pct(amount, price_usd, optimal_split(usable, amount).output_usd)
+
+    total_reserve = sum(p.token_reserve for p in usable)
+    lo, hi = 0.0, total_reserve * 100  # selling 100x all reserves loses ~99%
+    if loss(total_reserve * 1e-9) > max_loss_pct:
+        return 0.0
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        if loss(mid) <= max_loss_pct:
+            lo = mid
+        else:
+            hi = mid
+    return lo
