@@ -1,5 +1,5 @@
 const usd0 = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
-const usd2 = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2 });
+const usd2 = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 
 /** $12,345 for large values, $12.34 under $100, compact ($1.2M) when asked. */
@@ -7,6 +7,11 @@ export function usd(v: number, opts: { compact?: boolean } = {}): string {
   if (!Number.isFinite(v)) return "—";
   if (opts.compact && Math.abs(v) >= 10_000) return "$" + compact.format(v);
   return Math.abs(v) < 100 ? usd2.format(v) : usd0.format(v);
+}
+
+/** Always two decimals, for comparing two close dollar amounts. */
+export function cents(v: number): string {
+  return Number.isFinite(v) ? usd2.format(v) : "—";
 }
 
 export function price(v: number | null): string {

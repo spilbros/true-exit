@@ -11,7 +11,7 @@ export function jupiterSwapUrl(side: "buy" | "sell", mint: string): string {
 }
 
 const CONFIDENCE_TEXT: Record<Confidence, string> = {
-  high: "Exact formula for these pools. Median gap to Jupiter under 1%; the range covers price lag.",
+  high: "Exact formula for these pools. The typical gap to Jupiter is about half a percent; the range is wider because it also covers price data that can lag by up to 2%.",
   medium: "Part of the route is approximated (concentrated liquidity or an intermediate token). Shown as a range.",
   low: "Inputs are unreliable (stale price, no trades today, or a sale bigger than the pools we see). Treat as a rough range.",
 };
@@ -56,7 +56,8 @@ const CHECK_NAMES: Record<string, string> = {
   honeypot: "Honeypot",
   developer_holding: "Developer share",
   holder_concentration: "Holder concentration",
-  thin_liquidity: "Liquidity depth",
+  thin_liquidity: "Pool liquidity over $50K",
+  exit_cost: "Exit cost at this size under 10%",
   recent_trades: "Recent trades",
   liquidity_removal: "Liquidity pulled (7d)",
   transfer_fee: "Transfer fee",
@@ -112,4 +113,10 @@ export function errorBox(message: string, retryLabel = "Try again"): string {
     <p class="text-ink">${esc(message)}</p>
     <button class="btn btn-ghost mt-4 px-4 py-2 text-sm" data-retry>${esc(retryLabel)}</button>
   </div>`;
+}
+
+/** Where the numbers came from: every CoinGecko response used, fresh or from our 60-second cache. */
+export function metaLine(m: { coingecko_calls: number; coingecko_cache_hits: number; jupiter_calls: number; duration_ms: number }): string {
+  const total = m.coingecko_calls + m.coingecko_cache_hits;
+  return `Built from ${total} CoinGecko API responses (pools, balances, holders, token info; ${m.coingecko_cache_hits} from our 60-second cache) and ${m.jupiter_calls} Jupiter quotes · ${(m.duration_ms / 1000).toFixed(1)} s`;
 }

@@ -9,6 +9,7 @@ import {
   flagList,
   jupiterLine,
   jupiterSwapUrl,
+  metaLine,
   poolTable,
   rangeText,
   skeleton,
@@ -27,7 +28,6 @@ export function renderWallet(view: HTMLElement, wallet: string): Cleanup {
       const report = await api.portfolio(wallet);
       if (!alive) return;
       view.innerHTML = reportView(report);
-      tickFigure(view.querySelector<HTMLElement>("[data-figure]")!, report.receive_usd);
       bindRows(view, report);
     } catch (e) {
       if (!alive) return;
@@ -93,8 +93,14 @@ export function renderWallet(view: HTMLElement, wallet: string): Cleanup {
       out.innerHTML = sliderReadout(frac, amount, h.symbol, paper, get, loss);
       swap.textContent = `Enter ${tokens(amount)} ${h.symbol} on Jupiter`;
       chart.setMarker(paper, loss);
-      jup.innerHTML = `<span class="text-faint">Jupiter quote: updating…</span>`;
       clearTimeout(timer);
+      ctl?.abort();
+      if (frac >= 1 && h.jupiter) {
+        // Same quote as "Full exit" on the right, not a second fetch a moment later.
+        jup.innerHTML = quoteLine({ receive_usd: h.receive_usd, jupiter: h.jupiter });
+        return;
+      }
+      jup.innerHTML = `<span class="text-faint">Jupiter quote: updating…</span>`;
       timer = window.setTimeout(() => fetchQuote(amount), QUOTE_DEBOUNCE_MS);
     };
 
@@ -180,8 +186,7 @@ function reportView(r: PortfolioReport): string {
   </section>
 
   <p class="mt-12 text-xs text-faint">
-    Generated ${new Date(r.meta.generated_at).toLocaleString()} · ${r.meta.coingecko_calls} CoinGecko API calls
-    (${r.meta.coingecko_cache_hits} from cache) · ${r.meta.jupiter_calls} Jupiter quotes · ${(r.meta.duration_ms / 1000).toFixed(1)} s
+    Generated ${new Date(r.meta.generated_at).toLocaleString()} · ${metaLine(r.meta)}
   </p>`;
 }
 
@@ -284,7 +289,7 @@ function sliderReadout(frac: number, amount: number, symbol: string, paper: numb
     </p>`;
 }
 
-function quoteLine(q: SellQuote): string {
+function quoteLine(q: Pick<SellQuote, "receive_usd" | "jupiter">): string {
   const j = q.jupiter;
   const model = `Exact estimate <span class="num text-ink">${usd(q.receive_usd)}</span>`;
   if (!j || j.quote_usd == null) return `${model} · <span class="chip chip-loss">no route on Jupiter</span>`;
@@ -292,14 +297,3 @@ function quoteLine(q: SellQuote): string {
     <span class="chip ${j.flagged ? "chip-loss" : "chip-neutral"}">we're ${signedPct(j.diff_pct)}</span>`;
 }
 
-/** Count the hero figure up from zero once (skipped under reduced motion). */
-function tickFigure(el: HTMLElement, target: number): void {
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  const start = performance.now();
-  const step = (t: number) => {
-    const k = Math.min(1, (t - start) / 500);
-    el.textContent = usd(target * (1 - (1 - k) ** 3));
-    if (k < 1) requestAnimationFrame(step);
-  };
-  requestAnimationFrame(step);
-}

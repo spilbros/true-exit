@@ -75,11 +75,12 @@ async function loadExamples(view: HTMLElement): Promise<void> {
   const featured = data.examples.filter((e) => e.scenario && e.title);
   if (!box || !box.isConnected || !featured.length) return;
   const asOf = data.generated_at
-    ? ` · found ${new Date(data.generated_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`
+    ? ` · figures as of ${new Date(data.generated_at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}`
     : "";
   box.innerHTML = `
     <p class="label">Real wallets to try${esc(asOf)}</p>
     <ul class="mt-2 border-t border-rule">${featured.map(exampleRow).join("")}</ul>
+    <p class="mt-2 text-xs text-muted">Opening a wallet runs a fresh report, so its numbers will have moved since.</p>
     <p class="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted">
       <button type="button" class="btn btn-ghost px-3 py-2 text-sm" data-random>Random wallet</button>
       <span>or a token: <a class="link" href="/token/${EXAMPLE_TOKEN}" data-nav>a pump.fun coin</a></span>

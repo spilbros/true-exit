@@ -1,8 +1,8 @@
-import { ApiError, api, type TradeCheckReport } from "../api";
+import { ApiError, api, type PoolView, type TradeCheckReport } from "../api";
 import { SizeChart } from "../chart";
-import { esc, pct, price, short, signedPct, tokens, usd } from "../format";
+import { cents, esc, pct, price, short, signedPct, tokens, usd } from "../format";
 import type { Cleanup } from "../main";
-import { checkGrid, confidenceChip, errorBox, flagList, jupiterSwapUrl, poolTable, rangeText, skeleton } from "../ui";
+import { checkGrid, confidenceChip, errorBox, flagList, jupiterSwapUrl, metaLine, poolTable, rangeText, skeleton } from "../ui";
 
 const PRESETS = [100, 500, 1_000, 5_000];
 const DEFAULT_USD = 500;
@@ -47,7 +47,10 @@ export function renderToken(view: HTMLElement, mint: string): Cleanup {
     history.replaceState(null, "", `/token/${mint}?usd=${amount}`);
     body.setAttribute("aria-busy", "true");
     body.style.opacity = body.innerHTML ? "0.55" : "1";
-    if (!body.innerHTML) body.innerHTML = `<div class="space-y-4">${skeleton(["h-24 w-2/3 max-w-lg", "w-1/2", "w-full", "w-full"])}</div>`;
+    if (!body.innerHTML)
+      body.innerHTML = `<div class="space-y-4" aria-busy="true">${skeleton(["h-24 w-2/3 max-w-lg", "w-1/2"])}
+        <p class="text-sm text-muted">Reading every pool this token trades in, its holders and authorities, and asking Jupiter for the same round trip. A few seconds the first time.</p>
+        ${skeleton(["w-full", "w-full"])}</div>`;
     try {
       const r = await api.check(mint, amount, ctl.signal);
       head.innerHTML = header(r);
@@ -144,7 +147,7 @@ function result(r: TradeCheckReport): string {
   return `
   <section class="reveal">
     <div class="flex flex-wrap items-end gap-x-8 gap-y-3">
-      <p class="num text-figure font-medium loss">${pct(c.round_trip_pct)}</p>
+      <p class="num text-figure font-medium loss">${pct(c.round_trip_pct, c.round_trip_pct < 10 ? 2 : 1)}</p>
       <h2 class="max-w-md pb-2 text-2xl font-medium sm:text-3xl">of your <span class="num">${usd(c.usd)}</span> is gone between getting in and getting out.</h2>
     </div>
     <p class="mt-4 max-w-2xl text-sm text-muted">At today's liquidity, before the price moves at all. Buying ${usd(c.usd)} gets you
@@ -164,8 +167,8 @@ function result(r: TradeCheckReport): string {
       </div>
       <div class="border-t border-rule py-4 sm:border-t-0 sm:pl-6">
         <dt class="label" title="Jupiter's live quotes: buy with USDC, then sell those tokens back to USDC.">Jupiter, same round trip</dt>
-        <dd class="num mt-1 text-xl text-ink">${j?.round_trip_pct != null ? `−${pct(j.round_trip_pct)}` : `<span class="chip chip-loss">no route on Jupiter</span>`}</dd>
-        ${j?.sell_usd != null ? `<dd class="mt-1 text-sm text-muted">Sells back for <span class="num">${usd(j.sell_usd)}</span>; we're <span class="num ${j.flagged ? "loss" : ""}">${signedPct(j.diff_pct)}</span> off.</dd>` : ""}
+        <dd class="num mt-1 text-xl text-ink">${j?.round_trip_pct != null ? `−${pct(j.round_trip_pct, 2)}` : `<span class="chip chip-loss">no route on Jupiter</span>`}</dd>
+        ${j?.sell_usd != null ? `<dd class="mt-1 text-sm text-muted">Sells back for <span class="num">${cents(j.sell_usd)}</span> vs our <span class="num">${cents(c.sell_back_usd)}</span>: we're <span class="num ${j.flagged ? "loss" : ""}">${signedPct(j.diff_pct, Math.abs(j.diff_pct ?? 0) < 1 ? 2 : 1)}</span> off.</dd>` : ""}
       </div>
     </dl>
 
@@ -179,11 +182,14 @@ function result(r: TradeCheckReport): string {
     <div class="min-w-0">
       <h2 class="text-xl font-medium">Cost by size</h2>
       <p class="mt-1 text-sm text-muted">Round trip and entry cost for buys from $10 up. The dot is your size.</p>
+      <p class="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted" aria-hidden="true">
+        <span class="inline-flex items-center gap-2"><span class="inline-block h-0.5 w-5 bg-loss"></span>round trip (in and out)</span>
+        <span class="inline-flex items-center gap-2"><span class="inline-block w-5 border-t-2 border-dashed border-muted"></span>getting in only</span>
+      </p>
       <div class="mt-4 h-64 sm:h-72"><canvas role="img" aria-label="Round-trip cost by buy size"></canvas></div>
     </div>
     <div class="min-w-0 space-y-8">
-      ${limits("Largest buy that costs at most", c.max_buy, "to get in")}
-      ${limits("Largest position you can sell for at most", c.max_position, "to get out")}
+      ${limitTables(c.max_buy, c.max_position, r.pools)}
     </div>
   </section>
 
@@ -195,12 +201,30 @@ function result(r: TradeCheckReport): string {
   </section>
 
   <p class="mt-12 text-xs text-faint">
-    Generated ${new Date(r.meta.generated_at).toLocaleString()} · ${r.meta.coingecko_calls} CoinGecko API calls
-    (${r.meta.coingecko_cache_hits} from cache) · ${r.meta.jupiter_calls} Jupiter quotes
+    Generated ${new Date(r.meta.generated_at).toLocaleString()} · ${metaLine(r.meta)}
   </p>`;
 }
 
-function limits(title: string, rows: { max_loss_pct: number; sell_usd: number }[], suffix: string): string {
+type Limit = { max_loss_pct: number; sell_usd: number };
+
+/** Buy and sell limits are the same on constant-product pools; show one table then, not two identical ones. */
+function limitTables(buy: Limit[], sell: Limit[], pools: PoolView[]): string {
+  const same =
+    buy.length === sell.length &&
+    buy.every((b, i) => Math.abs(b.sell_usd - sell[i].sell_usd) <= 0.02 * Math.max(b.sell_usd, sell[i].sell_usd, 1));
+  const main = [...pools].sort((a, b) => b.share_of_exit - a.share_of_exit)[0];
+  const feeNote = main
+    ? `<p class="mt-2 text-xs text-muted">Every limit includes pool fees: the main pool here charges ${pct(main.fee_pct, 2)} each way, so budgets near that buy very little.</p>`
+    : "";
+  if (same) {
+    return `${limits("Largest size that costs at most", buy, "to get in or out")}
+      <p class="mt-2 text-xs text-muted">Getting in and getting out cost the same here: in classic pools a buy and a sell of the same size move the price by the same amount.</p>${feeNote}`;
+  }
+  return `${limits("Largest buy that costs at most", buy, "to get in")}
+    ${limits("Largest position you can sell for at most", sell, "to get out")}${feeNote}`;
+}
+
+function limits(title: string, rows: Limit[], suffix: string): string {
   return `<div><h3 class="label">${esc(title)}</h3>
     <table class="mt-2 w-full text-sm"><tbody>${rows
       .map(

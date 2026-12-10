@@ -86,3 +86,13 @@ def test_flags_sorted_by_severity():
     r = assess(info={**SAFE_INFO, "mint_authority": "yes"}, exit_liquidity_usd=30_000,
                holders=[holder(WALLET, 5)])
     assert [f.severity for f in r.flags] == ["high", "medium", "info"]
+
+
+def test_exit_cost_flags_follow_the_loss_at_this_size():
+    from app.core.risk import RiskReport, exit_cost_flags
+
+    for loss, status, severity in ((4.0, "ok", None), (12.0, "flagged", "medium"), (35.0, "flagged", "high")):
+        r = RiskReport()
+        exit_cost_flags(loss, "Selling your whole position", r)
+        assert r.checks["exit_cost"] == status
+        assert [f.severity for f in r.flags] == ([severity] if severity else [])

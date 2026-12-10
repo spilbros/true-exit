@@ -11,6 +11,7 @@
   ],
   "reference": "Jupiter lite-api /swap/v1/quote, token -> USDC, same token amount, seconds after the CoinGecko snapshot.",
   "error": "model / Jupiter - 1; positive means the model promised more than Jupiter pays.",
+  "tuning": "The error bands were set on earlier runs; this run was not used to tune them.",
   "unsellable_rule": "Not scored when both the model and Jupiter return under 10% of paper value."
  },
  "counts": {
@@ -22,6 +23,7 @@
   "no_jupiter_quote": 0
  },
  "overall": {
+  "median_range_width_pct": 4.59,
   "n": 490,
   "median_pct": -0.131,
   "median_abs_pct": 0.522,
@@ -32,6 +34,7 @@
  "by_size": [
   {
    "size_usd": 20,
+   "median_range_width_pct": 3.75,
    "n": 98,
    "median_pct": -0.077,
    "median_abs_pct": 0.379,
@@ -41,6 +44,7 @@
   },
   {
    "size_usd": 100,
+   "median_range_width_pct": 3.74,
    "n": 98,
    "median_pct": 0.01,
    "median_abs_pct": 0.402,
@@ -50,6 +54,7 @@
   },
   {
    "size_usd": 1000,
+   "median_range_width_pct": 4.18,
    "n": 98,
    "median_pct": -0.03,
    "median_abs_pct": 0.426,
@@ -59,6 +64,7 @@
   },
   {
    "size_usd": 5000,
+   "median_range_width_pct": 4.99,
    "n": 98,
    "median_pct": -0.219,
    "median_abs_pct": 0.639,
@@ -68,6 +74,7 @@
   },
   {
    "size_usd": 20000,
+   "median_range_width_pct": 7.32,
    "n": 98,
    "median_pct": -0.679,
    "median_abs_pct": 1.176,
@@ -79,6 +86,7 @@
  "by_class": [
   {
    "pool_class": "constant-product",
+   "median_range_width_pct": 3.75,
    "n": 209,
    "median_pct": 0.06,
    "median_abs_pct": 0.55,
@@ -88,6 +96,7 @@
   },
   {
    "pool_class": "mixed",
+   "median_range_width_pct": 4.58,
    "n": 65,
    "median_pct": -0.059,
    "median_abs_pct": 0.541,
@@ -97,6 +106,7 @@
   },
   {
    "pool_class": "concentrated",
+   "median_range_width_pct": 4.59,
    "n": 87,
    "median_pct": -0.179,
    "median_abs_pct": 0.428,
@@ -106,6 +116,7 @@
   },
   {
    "pool_class": "two-hop",
+   "median_range_width_pct": 7.95,
    "n": 129,
    "median_pct": -0.226,
    "median_abs_pct": 0.611,
@@ -114,9 +125,45 @@
    "in_range_pct": 97.7
   }
  ],
+ "by_liquidity": [
+  {
+   "liquidity": "under $50K",
+   "median_range_width_pct": 4.21,
+   "n": 90,
+   "median_pct": 0.049,
+   "median_abs_pct": 0.908,
+   "p10_pct": -2.238,
+   "p90_pct": 1.281,
+   "in_range_pct": 95.6,
+   "tokens": 18
+  },
+  {
+   "liquidity": "$50K to $500K",
+   "median_range_width_pct": 4.69,
+   "n": 190,
+   "median_pct": 0.046,
+   "median_abs_pct": 0.675,
+   "p10_pct": -1.075,
+   "p90_pct": 1.977,
+   "in_range_pct": 93.2,
+   "tokens": 38
+  },
+  {
+   "liquidity": "over $500K",
+   "median_range_width_pct": 4.63,
+   "n": 210,
+   "median_pct": -0.231,
+   "median_abs_pct": 0.355,
+   "p10_pct": -1.217,
+   "p90_pct": 0.367,
+   "in_range_pct": 100.0,
+   "tokens": 42
+  }
+ ],
  "by_confidence": [
   {
    "confidence": "high",
+   "median_range_width_pct": 3.7,
    "n": 193,
    "median_pct": 0.118,
    "median_abs_pct": 0.493,
@@ -126,6 +173,7 @@
   },
   {
    "confidence": "medium",
+   "median_range_width_pct": 5.25,
    "n": 292,
    "median_pct": -0.199,
    "median_abs_pct": 0.525,
@@ -135,6 +183,7 @@
   },
   {
    "confidence": "low",
+   "median_range_width_pct": 365.54,
    "n": 5,
    "median_pct": -2.238,
    "median_abs_pct": 2.238,

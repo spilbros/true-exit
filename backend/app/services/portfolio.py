@@ -14,6 +14,7 @@ from app.core.confidence import BAND_LOW
 from app.core.pools import CASH_MINTS
 from app.core.position import analyse_position
 from app.schemas import Holding, JupiterCheck, PortfolioReport, ReportMeta
+from app.core import risk
 from app.services.token import JUPITER_FLAG_DIFF_PCT, JUPITER_NOT_TRADABLE, SOLSCAN_TOKEN, load_context
 
 log = logging.getLogger(__name__)
@@ -114,6 +115,9 @@ async def analyse_holding(
         )
 
     full = pos.sells[-1]
+    if paper:
+        risk.exit_cost_flags((1 - full.receive_usd / paper) * 100, "Selling your whole position", report)
+        flags = ctx.flags
     diff = (full.receive_usd / quote - 1) * 100 if quote else None
     jupiter = JupiterCheck(
         quote_usd=quote, model_usd=full.receive_usd, diff_pct=diff,

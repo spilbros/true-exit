@@ -187,6 +187,7 @@ export interface AccuracyStats {
   p10_pct?: number;
   p90_pct?: number;
   in_range_pct?: number;
+  median_range_width_pct?: number | null;
 }
 export interface AccuracyRow {
   mint: string;
@@ -203,12 +204,13 @@ export interface AccuracyRow {
 }
 export interface Accuracy {
   created: string;
-  method: { sizes_usd: number[] };
+  method: { sizes_usd: number[]; tuning?: string };
   counts: { tokens: number; sells: number; quoted: number; scored: number; unsellable_both: number; no_jupiter_quote: number };
   overall: AccuracyStats | null;
   by_size: (AccuracyStats & { size_usd: number })[];
   by_class: (AccuracyStats & { pool_class: string })[];
   by_confidence: (AccuracyStats & { confidence: string })[];
+  by_liquidity?: (AccuracyStats & { liquidity: string; tokens: number })[];
   histogram: { lo: number | null; hi: number | null; n: number }[];
   rows: AccuracyRow[];
 }

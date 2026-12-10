@@ -24,6 +24,9 @@ OWN_SHARE_INFO_PCT = 0.5  # the user's own wallet holds a notable share of suppl
 DEV_HOLDING_MEDIUM_PCT = 5.0
 THIN_LIQUIDITY_HIGH_USD = 10_000
 THIN_LIQUIDITY_MEDIUM_USD = 50_000
+# Cost of the exit at the size being checked (full position, or the buy's round trip).
+EXIT_COST_HIGH_PCT = 30.0
+EXIT_COST_MEDIUM_PCT = 10.0
 LIQUIDITY_EVENTS_WINDOW = timedelta(days=7)
 LIQUIDITY_REMOVED_HIGH = 0.30  # share of the pool's liquidity a week ago
 LIQUIDITY_REMOVED_MEDIUM = 0.10
@@ -229,6 +232,26 @@ def assess(
     order = {"high": 0, "medium": 1, "info": 2}
     report.flags.sort(key=lambda f: order[f.severity])
     return report
+
+
+def exit_cost_flags(loss_pct: float, what: str, report: RiskReport) -> None:
+    """Pool liquidity alone can look fine while this particular size is too big for it.
+
+    `what` names the size, e.g. "Selling your whole position" or "A $500 round trip".
+    """
+    if loss_pct >= EXIT_COST_HIGH_PCT:
+        severity: Severity | None = "high"
+    elif loss_pct >= EXIT_COST_MEDIUM_PCT:
+        severity = "medium"
+    else:
+        severity = None
+    report._record("exit_cost", RiskFlag(
+        "exit_cost", severity, "Too big for its pools",
+        f"{what} costs {loss_pct:.0f}% to price impact and fees. "
+        f"Under {EXIT_COST_MEDIUM_PCT:.0f}% passes this check.",
+    ) if severity else None)
+    order = {"high": 0, "medium": 1, "info": 2}
+    report.flags.sort(key=lambda f: order[f.severity])
 
 
 def _float(v: object) -> float | None:

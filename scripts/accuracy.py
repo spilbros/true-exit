@@ -329,11 +329,16 @@ PUBLISH_PATH = ROOT / "backend" / "app" / "accuracy" / "latest.json"
 HIST_EDGES = [-10, -5, -3, -2, -1, -0.5, 0, 0.5, 1, 2, 3, 5, 10]  # % bins for model / Jupiter - 1
 
 
+LIQUIDITY_BUCKETS = ((0, 50_000, "under $50K"), (50_000, 500_000, "$50K to $500K"), (500_000, float("inf"), "over $500K"))
+
+
 def _stats(rs: list[dict]) -> dict | None:
     if not rs:
         return None
     d = [r["diff"] for r in rs]
+    widths = [(r["high_usd"] - r["low_usd"]) / r["model_usd"] * 100 for r in rs if r["model_usd"] > 0]
     return {
+        "median_range_width_pct": round(statistics.median(widths), 2) if widths else None,
         "n": len(rs),
         "median_pct": round(statistics.median(d), 3),
         "median_abs_pct": round(statistics.median(abs(x) for x in d), 3),
@@ -365,6 +370,7 @@ def build_summary(run: dict) -> dict:
             "sizes_usd": list(run["sizes_usd"]),
             "reference": "Jupiter lite-api /swap/v1/quote, token -> USDC, same token amount, seconds after the CoinGecko snapshot.",
             "error": "model / Jupiter - 1; positive means the model promised more than Jupiter pays.",
+            "tuning": "The error bands were set on earlier runs; this run was not used to tune them.",
             "unsellable_rule": f"Not scored when both the model and Jupiter return under {UNSELLABLE_SHARE:.0%} of paper value.",
         },
         "counts": {
@@ -375,6 +381,9 @@ def build_summary(run: dict) -> dict:
         "by_size": [{"size_usd": s, **(_stats([r for r in ok if r["size_usd"] == s]) or {"n": 0})} for s in run["sizes_usd"]],
         "by_class": [{"pool_class": c, **(_stats([r for r in ok if pool_class(r) == c]) or {"n": 0})}
                      for c in ("constant-product", "mixed", "concentrated", "two-hop")],
+        "by_liquidity": [{"liquidity": label, **(_stats([r for r in ok if lo <= r["exit_liquidity_usd"] < hi]) or {"n": 0}),
+                          "tokens": len({r["mint"] for r in rows if lo <= r["exit_liquidity_usd"] < hi})}
+                         for lo, hi, label in LIQUIDITY_BUCKETS],
         "by_confidence": [{"confidence": c, **(_stats([r for r in ok if r["confidence"] == c]) or {"n": 0})}
                           for c in ("high", "medium", "low")],
         "histogram": hist,

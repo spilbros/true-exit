@@ -1,6 +1,8 @@
 import { ApiError, api, type Accuracy, type AccuracyRow, type AccuracyStats } from "../api";
 import { esc, signedPct, pct, usd } from "../format";
 
+const sizeLabel = (v: number) => (v >= 1000 ? `$${v / 1000}K` : `$${v}`);
+
 const SOLSCAN_TOKEN = "https://solscan.io/token/";
 
 const CLASS_NAMES: Record<string, [string, string]> = {
@@ -87,7 +89,7 @@ function renderAccuracy(box: HTMLElement, a: Accuracy): void {
     <h2 class="font-display text-2xl font-semibold">Accuracy</h2>
     <p class="mt-3 text-ink-2">
       ${a.counts.tokens} Solana tokens from CoinGecko's top-volume and trending pools, each sold at
-      ${a.method.sizes_usd.map((s) => usd(s, { compact: true })).join(", ")}: ${a.counts.sells} sells.
+      ${a.method.sizes_usd.map(sizeLabel).join(", ")}: ${a.counts.sells} sells.
       For each one we compare what our model says you'd get with Jupiter's live quote for the same amount, taken seconds later.
     </p>
     <dl class="mt-8 grid grid-cols-2 gap-px overflow-hidden rounded-[var(--radius-panel)] border border-rule bg-rule sm:grid-cols-3">
@@ -95,9 +97,13 @@ function renderAccuracy(box: HTMLElement, a: Accuracy): void {
       ${stat("Typical error", pct(o.median_abs_pct!, 2), "median distance from Jupiter")}
       ${stat("Run", date, `${a.counts.scored} of ${a.counts.sells} sells scored`)}
     </dl>
+    <p class="mt-3 text-sm text-ink-2">${esc(a.method.tuning ?? "")}</p>
     ${histogram(a)}
-    <h3 class="mt-12 font-semibold">By sell size</h3>
-    ${table("Sell size", a.by_size.map((r) => [usd(r.size_usd, { compact: true }), r]))}
+    ${a.by_liquidity ? `<h3 class="mt-12 font-semibold">By how thin the token is</h3>
+    ${table("Pool liquidity", a.by_liquidity.map((r) => [`${esc(r.liquidity)} <span class="text-xs text-muted">${r.tokens} tokens</span>`, r]))}
+    <p class="mt-2 text-sm text-muted">Total liquidity across the pools a token can be sold into. Thin tokens are what TrueExit is for; the misses grow there, and so do the ranges.</p>` : ""}
+    <h3 class="mt-10 font-semibold">By sell size</h3>
+    ${table("Sell size", a.by_size.map((r) => [sizeLabel(r.size_usd), r]))}
     <p class="mt-2 text-sm text-muted">Bigger sells move the price more, and the model's misses grow with them; so does the range we show.</p>
     <h3 class="mt-10 font-semibold">By type of pool</h3>
     ${table(
@@ -109,7 +115,7 @@ function renderAccuracy(box: HTMLElement, a: Accuracy): void {
     )}
     <h3 class="mt-10 font-semibold">By the confidence we showed</h3>
     ${table("Confidence", a.by_confidence.map((r) => [r.confidence, r]))}
-    <p class="mt-2 text-sm text-muted">Low confidence means missing inputs (no recent trades, or a sell larger than the reported liquidity). Its range is ±25% or wider, so it rarely misses, but the point estimate is weak.</p>
+    <p class="mt-2 text-sm text-muted">High confidence has the narrowest ranges, so Jupiter lands just outside them slightly more often than with medium. Low confidence means missing inputs (no recent trades, or a sell larger than the reported liquidity). Its range is ±25% or wider, so it rarely misses, but the point estimate is weak.</p>
     ${misses(a)}
     <p class="mt-6 text-sm text-muted">
       Every scored sell is in <a class="link" href="/api/accuracy" target="_blank" rel="noopener">the raw data (JSON)</a>.
@@ -184,17 +190,19 @@ function table(first: string, rows: [string, AccuracyStats][]): string {
         <td class="num py-3 pr-4 text-right text-ink-2">${r.n}</td>
         <td class="num py-3 pr-4 text-right text-ink">${pct(r.in_range_pct!, 0)}</td>
         <td class="num py-3 pr-4 text-right text-ink-2">${pct(r.median_abs_pct!, 2)}</td>
-        <td class="num whitespace-nowrap py-3 text-right text-ink-2">${signedPct(r.p10_pct!, 1)} … ${signedPct(r.p90_pct!, 1)}</td>
+        <td class="num whitespace-nowrap py-3 pr-4 text-right text-ink-2">${signedPct(r.p10_pct!, 1)} … ${signedPct(r.p90_pct!, 1)}</td>
+        <td class="num py-3 text-right text-ink-2">${r.median_range_width_pct != null ? pct(r.median_range_width_pct, 1) : "—"}</td>
       </tr>`,
     )
     .join("");
-  return `<div class="mt-3 overflow-x-auto"><table class="w-full min-w-[34rem] text-sm">
+  return `<div class="mt-3 overflow-x-auto"><table class="w-full min-w-[40rem] text-sm">
     <thead><tr class="border-b border-rule-2 text-left">
       <th scope="col" class="label py-2 pr-4 font-normal">${first}</th>
       <th scope="col" class="label py-2 pr-4 text-right font-normal">Sells</th>
       <th scope="col" class="label py-2 pr-4 text-right font-normal">In range</th>
       <th scope="col" class="label py-2 pr-4 text-right font-normal">Typical error</th>
-      <th scope="col" class="label py-2 text-right font-normal">80% of sells</th>
+      <th scope="col" class="label py-2 pr-4 text-right font-normal">80% of sells</th>
+      <th scope="col" class="label py-2 text-right font-normal" title="Median width of the range we showed, as a share of our estimate">Range width</th>
     </tr></thead><tbody>${body}</tbody></table></div>`;
 }
 
@@ -225,7 +233,7 @@ function misses(a: Accuracy): string {
           (r) => `<tr class="border-b border-rule">
           <th scope="row" class="py-2.5 pr-4 text-left font-normal"><a class="link" href="${SOLSCAN_TOKEN}${esc(r.mint)}" target="_blank" rel="noopener">${esc(r.symbol)}</a>
             <span class="text-xs text-muted">${esc(CLASS_NAMES[r.pool_class]?.[0] ?? r.pool_class)}</span></th>
-          <td class="num py-2.5 pr-4 text-right text-ink-2">${usd(r.size_usd, { compact: true })}</td>
+          <td class="num py-2.5 pr-4 text-right text-ink-2">${sizeLabel(r.size_usd)}</td>
           <td class="num py-2.5 pr-4 text-right text-ink">${usd(r.model_usd)}</td>
           <td class="num whitespace-nowrap py-2.5 pr-4 text-right text-muted">${usd(r.low_usd)}–${usd(r.high_usd)}</td>
           <td class="num py-2.5 pr-4 text-right text-ink">${usd(r.jupiter_usd!)}</td>

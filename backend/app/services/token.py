@@ -152,6 +152,7 @@ async def trade_check(
     jupiter = None
     views = []
     if check is not None:
+        risk.exit_cost_flags(check.round_trip_pct, f"A ${usd:,.0f} round trip (buy, then sell straight back)", ctx.risk)
         sell_split = optimal_split([b.pool for b in pools], check.tokens)
         views = pool_views(pools, sell_split.amounts)
         jup_tokens = await jup.buy_quote_tokens(mint, usd, decimals)
