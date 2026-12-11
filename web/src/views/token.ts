@@ -2,7 +2,7 @@ import { ApiError, api, type PoolView, type TradeCheckReport } from "../api";
 import { SizeChart } from "../chart";
 import { cents, esc, pct, price, short, signedPct, tokens, usd } from "../format";
 import type { Cleanup } from "../main";
-import { checkGrid, confidenceChip, errorBox, flagList, jupiterSwapUrl, metaLine, poolTable, priceSource, rangeChip, rangeText, safePref, skeleton, type SafeBudget, budgetToggle } from "../ui";
+import { checkGrid, confidenceChip, errorBox, flagList, jupiterSwapUrl, metaLine, poolTable, priceSource, rangeChip, rangeText, safePref, skeleton, type SafeBudget, budgetToggle, exitFeePct, feeDominated, limitValue } from "../ui";
 
 const PRESETS = [100, 500, 1_000, 5_000];
 const DEFAULT_USD = 500;
@@ -259,25 +259,25 @@ function limitTables(buy: Limit[], sell: Limit[], pools: PoolView[]): string {
   const same =
     buy.length === sell.length &&
     buy.every((b, i) => Math.abs(b.sell_usd - sell[i].sell_usd) <= 0.02 * Math.max(b.sell_usd, sell[i].sell_usd, 1));
-  const main = [...pools].sort((a, b) => b.share_of_exit - a.share_of_exit)[0];
-  const feeNote = main
-    ? `<p class="mt-2 text-xs text-muted">Every limit includes pool fees: the main pool here charges ${pct(main.fee_pct, 2)} each way, so budgets near that buy very little.</p>`
+  const fee = exitFeePct(pools);
+  const feeNote = fee
+    ? `<p class="mt-2 text-xs text-muted">Every limit includes pool fees: the pools here charge about ${pct(fee, 2)} each way, so a budget close to that buys very little (greyed).</p>`
     : "";
   if (same) {
-    return `${limits("Largest size that costs at most", buy, "to get in or out")}
+    return `${limits("Largest size that costs at most", buy, "to get in or out", fee)}
       <p class="mt-2 text-xs text-muted">Getting in and getting out cost the same here: in classic pools a buy and a sell of the same size move the price by the same amount.</p>${feeNote}`;
   }
-  return `${limits("Largest buy that costs at most", buy, "to get in")}
-    ${limits("Largest position you can sell for at most", sell, "to get out")}${feeNote}`;
+  return `${limits("Largest buy that costs at most", buy, "to get in", fee)}
+    ${limits("Largest position you can sell for at most", sell, "to get out", fee)}${feeNote}`;
 }
 
-function limits(title: string, rows: Limit[], suffix: string): string {
+function limits(title: string, rows: Limit[], suffix: string, fee: number): string {
   return `<div><h3 class="label">${esc(title)}</h3>
     <table class="mt-2 w-full text-sm"><tbody>${rows
       .map(
         (m) => `<tr class="border-b border-rule last:border-0">
-          <td class="num py-2 text-muted">${pct(m.max_loss_pct, 0)} ${suffix}</td>
-          <td class="num py-2 text-right text-ink">${m.sell_usd > 0 ? usd(m.sell_usd) : "fees alone exceed this"}</td></tr>`,
+          <td class="num py-2 ${feeDominated(m.max_loss_pct, fee) || m.sell_usd < 10 ? "text-faint" : "text-muted"}">${pct(m.max_loss_pct, 0)} ${suffix}</td>
+          <td class="num py-2 text-right">${limitValue(m.sell_usd, m.max_loss_pct, fee)}</td></tr>`,
       )
       .join("")}</tbody></table></div>`;
 }

@@ -169,3 +169,25 @@ export function budgetToggle(current: SafeBudget, label: string): string {
     (b) => `<button type="button" class="btn btn-ghost num px-2.5 py-1 text-xs" data-budget="${b}" aria-pressed="${b === current}">${b}%</button>`,
   ).join("")}</span>`;
 }
+
+/** Fee paid on an exit, weighted by how much of it each pool takes (percent). */
+export function exitFeePct(pools: PoolView[]): number {
+  const total = pools.reduce((a, p) => a + p.share_of_exit, 0);
+  return total > 0 ? pools.reduce((a, p) => a + p.fee_pct * p.share_of_exit, 0) / total : 0;
+}
+
+/**
+ * A loss budget barely above the pool fee buys almost nothing: the fee spends it
+ * before the price moves. Such rows are shown greyed, with the fee named, instead
+ * of a small number that reads like a real limit.
+ */
+export function feeDominated(budgetPct: number, feePct: number, perLeg = 1): boolean {
+  return feePct > 0 && budgetPct <= feePct * perLeg * 1.5;
+}
+
+export function limitValue(sellUsd: number, budgetPct: number, feePct: number, perLeg = 1): string {
+  if (sellUsd < 10) return `<span class="text-faint">fees alone use this up</span>`;
+  if (feeDominated(budgetPct, feePct, perLeg))
+    return `<span class="text-faint" title="This pool's fee is ${pct(feePct, 2)}${perLeg > 1 ? " each way" : ""}, so most of this budget goes to fees before the price moves.">${usd(sellUsd)} · mostly fees</span>`;
+  return `<span class="text-ink">${usd(sellUsd)}</span>`;
+}

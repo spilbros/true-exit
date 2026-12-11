@@ -18,6 +18,9 @@ import {
   safePref,
   budgetToggle,
   type SafeBudget,
+  exitFeePct,
+  feeDominated,
+  limitValue,
 } from "../ui";
 
 const QUOTE_DEBOUNCE_MS = 400;
@@ -149,6 +152,9 @@ function reportView(r: PortfolioReport): string {
   const modelTotal = analysed.reduce((s, h) => s + h.receive_usd, 0);
   const jupDiff = jupTotal ? (modelTotal / jupTotal - 1) * 100 : null;
   const holdingYou = r.holding_you.map((m) => r.holdings.find((h) => h.mint === m)!).filter(Boolean);
+  const stuck = r.holdings.filter((h) => h.status === "not_tradable" || h.status === "no_route");
+  const stuckUsd = stuck.reduce((a, h) => a + h.paper_usd, 0);
+  const one = stuck.length === 1;
 
   return `
   <section class="reveal">
@@ -180,6 +186,13 @@ function reportView(r: PortfolioReport): string {
       holdingYou.length
         ? `<p class="mt-6 text-ink-2">Hardest to get out of:
             ${holdingYou.map((h) => `<a class="link" href="#" data-jump="${esc(h.mint)}">${esc(h.symbol)}</a> <span class="num loss">−${usd(h.loss_usd)}</span>`).join(" · ")}</p>`
+        : ""
+    }
+    ${
+      stuck.length
+        ? `<p class="mt-4 max-w-3xl text-sm text-muted"><span class="text-ink-2">${one ? "One position" : `${stuck.length} positions`} worth <span class="num">${usd(stuckUsd)}</span> on paper ${one ? "counts" : "count"} as a 100% loss</span> (${stuck
+            .map((h) => `<a class="link" href="#" data-jump="${esc(h.mint)}">${esc(h.symbol)}</a>`)
+            .join(", ")}): Jupiter refuses to route ${one ? "it" : "them"}, or no pool will buy ${one ? "it" : "them"}, so there is no known way to sell today. ${one ? "It stays" : "They stay"} in "on paper" and ${one ? "adds" : "add"} $0 to what you'd get.</p>`
         : ""
     }
   </section>
@@ -264,12 +277,14 @@ function detail(h: Holding): string {
     <div class="min-w-0 space-y-8">
       <div>
         <h3 class="label">Sell without losing more than</h3>
-        <table class="mt-2 w-full text-sm"><tbody>${e.max_sell
+        <table class="mt-2 w-full text-sm">
+          <thead><tr class="label border-b border-rule"><th class="py-2 text-left font-normal">Max loss</th><th class="py-2 text-right font-normal">You can sell</th><th class="py-2 text-right font-normal">Of your position</th></tr></thead>
+          <tbody>${e.max_sell
           .map(
-            (m) => `<tr class="border-b border-rule last:border-0">
-            <td class="num py-2 text-muted">${pct(m.max_loss_pct, 0)}</td>
-            <td class="num py-2 text-right text-ink">${usd(m.sell_usd)}</td>
-            <td class="num py-2 text-right text-muted">${m.share_of_position != null ? (m.share_of_position >= 1 ? "whole position" : `${pct(m.share_of_position * 100, 0)} of it`) : ""}</td></tr>`,
+            (m) => `<tr class="border-b border-rule last:border-0${m.max_loss_pct === safePref.get() ? " bg-paper-2" : ""}">
+            <td class="num py-2 ${feeDominated(m.max_loss_pct, exitFeePct(e.pools)) ? "text-faint" : "text-muted"}">${pct(m.max_loss_pct, 0)}</td>
+            <td class="num py-2 text-right">${limitValue(m.sell_usd, m.max_loss_pct, exitFeePct(e.pools))}</td>
+            <td class="num py-2 text-right text-muted">${m.share_of_position != null ? (m.share_of_position >= 1 ? "whole position" : m.share_of_position < 0.01 ? "under 1%" : `${pct(m.share_of_position * 100, 0)} of it`) : ""}</td></tr>`,
           )
           .join("")}</tbody></table>
       </div>
