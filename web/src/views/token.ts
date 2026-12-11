@@ -2,7 +2,7 @@ import { ApiError, api, type PoolView, type TradeCheckReport } from "../api";
 import { SizeChart } from "../chart";
 import { cents, esc, pct, price, short, signedPct, tokens, usd } from "../format";
 import type { Cleanup } from "../main";
-import { checkGrid, confidenceChip, errorBox, flagList, jupiterSwapUrl, metaLine, poolTable, priceSource, rangeText, skeleton } from "../ui";
+import { checkGrid, confidenceChip, errorBox, flagList, jupiterSwapUrl, metaLine, poolTable, priceSource, rangeChip, rangeText, skeleton } from "../ui";
 
 const PRESETS = [100, 500, 1_000, 5_000];
 const DEFAULT_USD = 500;
@@ -168,7 +168,7 @@ function result(r: TradeCheckReport): string {
       <div class="border-t border-rule py-4 sm:border-t-0 sm:pl-6">
         <dt class="label" title="Jupiter's live quotes: buy with USDC, then sell those tokens back to USDC.">Jupiter, same round trip</dt>
         <dd class="num mt-1 text-xl text-ink">${j?.round_trip_pct != null ? `−${pct(j.round_trip_pct, 2)}` : `<span class="chip chip-loss">no route on Jupiter</span>`}</dd>
-        ${j?.sell_usd != null ? `<dd class="mt-1 text-sm text-muted">Sells back for <span class="num">${cents(j.sell_usd)}</span> vs our <span class="num">${cents(c.sell_back_usd)}</span>: we're <span class="num ${j.flagged ? "loss" : ""}">${signedPct(j.diff_pct, Math.abs(j.diff_pct ?? 0) < 1 ? 2 : 1)}</span> off.</dd>` : ""}
+        ${j?.sell_usd != null ? `<dd class="mt-1 text-sm text-muted">Sells back for <span class="num">${cents(j.sell_usd)}</span> vs our <span class="num">${cents(c.sell_back_usd)}</span>: we're <span class="num ${j.flagged ? "loss" : ""}">${signedPct(j.diff_pct, Math.abs(j.diff_pct ?? 0) < 1 ? 2 : 1)}</span> off. ${rangeChip(j.vs_range)}</dd>` : ""}
       </div>
     </dl>
 

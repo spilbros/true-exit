@@ -21,6 +21,7 @@ from app.schemas import (
     Flag,
     JupiterCheck,
     JupiterRoundTrip,
+    range_position,
     ReportMeta,
     Resolved,
     SellQuote,
@@ -165,6 +166,7 @@ async def trade_check(
             model_round_trip_pct=check.round_trip_pct,
             diff_pct=diff,
             flagged=diff is None or abs(diff) > JUPITER_FLAG_DIFF_PCT,
+            vs_range=range_position(jup_back, check.sell_back_low_usd, check.sell_back_high_usd),
         )
     return TradeCheckReport(
         token=TokenSummary(
@@ -205,6 +207,7 @@ async def sell_quote(
         jupiter=JupiterCheck(
             quote_usd=quote, model_usd=split.output_usd, diff_pct=diff,
             flagged=diff is None or abs(diff) > JUPITER_FLAG_DIFF_PCT,
+            vs_range=range_position(quote, a.low_usd, a.high_usd),
         ),
         meta=_meta(cg, jup, started, now),
     )

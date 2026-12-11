@@ -14,6 +14,7 @@ import {
   rangeText,
   skeleton,
   priceSource,
+  rangeChip,
 } from "../ui";
 
 const QUOTE_DEBOUNCE_MS = 400;
@@ -164,6 +165,7 @@ function reportView(r: PortfolioReport): string {
       <div class="border-t border-rule py-4 sm:border-t-0 sm:pl-6">
         <dt class="label" title="Jupiter's live quote for selling each of these positions in full, summed, next to our estimate for the same positions. Cash and blocked tokens are left out.">Jupiter, same ${analysed.length} ${analysed.length === 1 ? "token" : "tokens"}</dt>
         <dd class="num mt-1 text-xl text-ink">${jupTotal ? `${usd(jupTotal)} <span class="text-base text-muted">vs our ${usd(modelTotal)} (${signedPct(jupDiff)})</span>` : "—"}</dd>
+        ${analysed.length ? `<dd class="mt-1 text-sm text-muted">${rangeSummary(analysed)}</dd>` : ""}
       </div>
     </dl>
     ${
@@ -290,11 +292,23 @@ function sliderReadout(frac: number, amount: number, symbol: string, paper: numb
     </p>`;
 }
 
+/** "Inside our range on 5 of 6", naming the tokens where Jupiter landed outside. */
+function rangeSummary(hs: Holding[]): string {
+  const inside = hs.filter((h) => h.jupiter?.vs_range === "inside").length;
+  const below = hs.filter((h) => h.jupiter?.vs_range === "below");
+  const above = hs.filter((h) => h.jupiter?.vs_range === "above");
+  const names = (xs: Holding[]) => xs.map((h) => `<a class="link" href="#" data-jump="${esc(h.mint)}">${esc(h.symbol)}</a>`).join(", ");
+  let out = `Inside our range on <span class="num text-ink-2">${inside} of ${hs.length}</span>.`;
+  if (below.length) out += ` <span class="loss">We're too high on ${names(below)}</span>: go by Jupiter there.`;
+  if (above.length) out += ` Jupiter pays more on ${names(above)}.`;
+  return out;
+}
+
 function quoteLine(q: Pick<SellQuote, "receive_usd" | "jupiter">): string {
   const j = q.jupiter;
   const model = `Exact estimate <span class="num text-ink">${usd(q.receive_usd)}</span>`;
   if (!j || j.quote_usd == null) return `${model} · <span class="chip chip-loss">no route on Jupiter</span>`;
   return `${model} · Jupiter quote <span class="num text-ink">${usd(j.quote_usd)}</span>
-    <span class="chip ${j.flagged ? "chip-loss" : "chip-neutral"}">we're ${signedPct(j.diff_pct)}</span>`;
+    <span class="chip ${j.flagged ? "chip-loss" : "chip-neutral"}">we're ${signedPct(j.diff_pct)}</span> ${rangeChip(j.vs_range)}`;
 }
 

@@ -1,4 +1,4 @@
-import type { CheckStatus, Confidence, Flag, JupiterCheck, PoolView } from "./api";
+import type { CheckStatus, Confidence, Flag, JupiterCheck, PoolView, RangePosition } from "./api";
 import { esc, pct, signedPct, usd } from "./format";
 
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -26,12 +26,34 @@ export function rangeText(low: number, high: number): string {
   return `${usd(low)} – ${usd(high)}`;
 }
 
+const RANGE_CHIP: Record<RangePosition, [string, string, string]> = {
+  inside: ["chip-fine", "inside our range", "Jupiter's live quote falls inside the range we show."],
+  below: [
+    "chip-loss",
+    "below our range",
+    "Jupiter pays less than the bottom of our range: we are too optimistic on this one. Go by Jupiter's number.",
+  ],
+  above: [
+    "chip-warn",
+    "above our range",
+    "Jupiter pays more than the top of our range: it found depth we don't see (usually concentrated pools). We err on the safe side here.",
+  ],
+};
+
+/** Whether Jupiter's quote landed inside our range, as a chip with the meaning in a tooltip. */
+export function rangeChip(v: RangePosition | null | undefined): string {
+  if (!v) return "";
+  const [cls, text, tip] = RANGE_CHIP[v];
+  return `<span class="chip ${cls}" title="${esc(tip)}">${text}</span>`;
+}
+
 export function jupiterLine(j: JupiterCheck | null): string {
   if (!j) return `<span class="text-faint">not checked</span>`;
   if (j.quote_usd == null) return `<span class="chip chip-loss" title="Jupiter found no route to sell this amount for USDC.">no route on Jupiter</span>`;
   const cls = j.flagged ? "chip-loss" : "chip-neutral";
   return `<span class="num text-ink">${usd(j.quote_usd)}</span>
-    <span class="chip ${cls}" title="How far our estimate is from Jupiter's live quote for the same amount.">we're ${signedPct(j.diff_pct)}</span>`;
+    <span class="chip ${cls}" title="How far our estimate is from Jupiter's live quote for the same amount.">we're ${signedPct(j.diff_pct)}</span>
+    ${rangeChip(j.vs_range)}`;
 }
 
 export function flagList(flags: Flag[]): string {

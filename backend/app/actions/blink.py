@@ -25,7 +25,7 @@ CORS_HEADERS = {
 }
 PRESETS_USD = (100, 500, 1_000)
 ICON_PATH = "/blink-icon.png"
-DISCLAIMER = "Estimates from CoinGecko pool data, checked against a live Jupiter quote. Not financial advice."
+DISCLAIMER = "Estimates from live Solana pools and CoinGecko data, checked against a live Jupiter quote. Not financial advice."
 
 
 def _usd(v: float) -> str:
@@ -106,7 +106,9 @@ def result_action(base_url: str, report: TradeCheckReport, usd: float) -> dict:
     ]
     j = report.jupiter
     if j and j.sell_usd is not None:
-        lines.append(f"Jupiter's live quote for the same round trip: {_usd(j.sell_usd)}.")
+        where = {"inside": "inside our range", "below": "below our range: go by Jupiter",
+                 "above": "above our range"}.get(j.vs_range or "", "")
+        lines.append(f"Jupiter's live quote for the same round trip: {_usd(j.sell_usd)}" + (f" ({where})." if where else "."))
     risky = [f.title for f in report.flags if f.severity in ("high", "medium")]
     if risky:
         lines.append("Flags: " + "; ".join(risky[:3]) + ("…" if len(risky) > 3 else "") + ".")

@@ -46,8 +46,60 @@ export function renderHome(view: HTMLElement): void {
       ).join("")}
       <p class="pt-5 text-xs text-muted">Read-only. No wallet connection needed, no keys, no trades on your behalf.</p>
     </dl>
-  </section>`;
+  </section>
+  ${whyNotJupiter()}`;
   void loadExamples(view);
+}
+
+const VS_JUPITER: [string, string, string][] = [
+  [
+    "Your whole wallet",
+    "One token, one amount per quote.",
+    "Every position at once, and the total you could actually take out.",
+  ],
+  [
+    "How big is too big",
+    "What this one size gets you.",
+    "The cost at every size, and the largest sell that loses at most 1%, 3% or 5%.",
+  ],
+  [
+    "Before you buy",
+    "The price of getting in.",
+    "What it costs to get in and straight back out, so you know the exit before the entry.",
+  ],
+  [
+    "What can trap you",
+    "Whether a route exists right now.",
+    "Mint and freeze authority, holder concentration, liquidity pulled this week, tokens Jupiter won't route.",
+  ],
+];
+
+/** Jupiter is the router you trade on; this says what TrueExit answers that a quote doesn't. */
+function whyNotJupiter(): string {
+  return `
+  <section class="reveal mt-20 border-t border-rule pt-10" aria-labelledby="vs-jupiter">
+    <div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] lg:gap-16">
+      <div class="min-w-0">
+        <h2 id="vs-jupiter" class="font-display text-2xl font-semibold">Why not just ask Jupiter?</h2>
+        <p class="mt-3 text-ink-2">Jupiter is the swap router you'd trade on. Ask it about one amount and it quotes one number, once you've already decided what to trade. TrueExit answers the questions before that.</p>
+        <p class="mt-4 text-sm text-muted">We also use Jupiter as our yardstick: every estimate sits next to its live quote, and <a class="link" href="/methodology" data-nav>how often we match it</a> is published.</p>
+      </div>
+      <div class="min-w-0">
+        <div class="hidden grid-cols-[10rem_minmax(0,1fr)_minmax(0,1.4fr)] gap-6 border-b border-rule pb-2 md:grid">
+          <span></span><span class="label">A Jupiter quote</span><span class="label">TrueExit</span>
+        </div>
+        <dl>
+          ${VS_JUPITER.map(
+            ([q, jup, us]) => `<div class="grid gap-1 border-b border-rule py-4 md:grid-cols-[10rem_minmax(0,1fr)_minmax(0,1.4fr)] md:gap-6">
+              <dt class="text-sm font-medium text-ink">${q}</dt>
+              <dd class="text-sm text-muted"><span class="label mr-2 md:hidden">Jupiter</span>${jup}</dd>
+              <dd class="text-sm text-ink-2"><span class="label mr-2 md:hidden">TrueExit</span>${us}</dd>
+            </div>`,
+          ).join("")}
+        </dl>
+      </div>
+    </div>
+  </section>`;
 }
 
 function exampleRow(e: Example): string {

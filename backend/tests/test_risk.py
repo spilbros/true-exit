@@ -96,3 +96,11 @@ def test_exit_cost_flags_follow_the_loss_at_this_size():
         exit_cost_flags(loss, "Selling your whole position", r)
         assert r.checks["exit_cost"] == status
         assert [f.severity for f in r.flags] == ([severity] if severity else [])
+
+
+def test_range_position():
+    from app.schemas import range_position
+    assert range_position(None, 1, 2) is None
+    assert range_position(0.9, 1, 2) == "below"
+    assert range_position(1.5, 1, 2) == "inside"
+    assert range_position(2.1, 1, 2) == "above"

@@ -43,11 +43,23 @@ class PoolView(BaseModel):
     url: str
 
 
+RangePosition = Literal["inside", "below", "above"]
+
+
+def range_position(quote: float | None, low: float, high: float) -> RangePosition | None:
+    """Jupiter's quote against our [low, high] range, or None without a quote."""
+    if quote is None:
+        return None
+    return "below" if quote < low else "above" if quote > high else "inside"
+
+
 class JupiterCheck(BaseModel):
     quote_usd: float | None  # None: Jupiter found no route
     model_usd: float
     diff_pct: float | None  # model / Jupiter - 1, in percent
     flagged: bool  # |diff| above the threshold, or no route
+    # Where Jupiter's quote falls against our range: "below" means we promised too much.
+    vs_range: RangePosition | None = None
 
 
 class Flag(BaseModel):
@@ -149,6 +161,7 @@ class JupiterRoundTrip(BaseModel):
     model_round_trip_pct: float
     diff_pct: float | None  # model sell-back / Jupiter sell-back - 1, in percent
     flagged: bool
+    vs_range: RangePosition | None = None  # Jupiter's sell-back against our sell-back range
 
 
 class TokenSummary(BaseModel):

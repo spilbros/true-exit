@@ -13,7 +13,7 @@ from app.clients.solana_rpc import SolanaRPC
 from app.core.confidence import BAND_LOW
 from app.core.pools import CASH_MINTS
 from app.core.position import analyse_position
-from app.schemas import Holding, JupiterCheck, PortfolioReport, ReportMeta
+from app.schemas import Holding, JupiterCheck, PortfolioReport, ReportMeta, range_position
 from app.core import risk
 from app.services.token import JUPITER_FLAG_DIFF_PCT, JUPITER_NOT_TRADABLE, SOLSCAN_TOKEN, load_context
 
@@ -128,6 +128,7 @@ async def analyse_holding(
     jupiter = JupiterCheck(
         quote_usd=quote, model_usd=full.receive_usd, diff_pct=diff,
         flagged=diff is None or abs(diff) > JUPITER_FLAG_DIFF_PCT,
+        vs_range=range_position(quote, full.receive_low_usd, full.receive_high_usd),
     )
     # Paper value uses the same price the pools were re-centred on, so paper and
     # receive are on the same footing.

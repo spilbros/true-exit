@@ -38,7 +38,9 @@ export interface JupiterCheck {
   model_usd: number;
   diff_pct: number | null;
   flagged: boolean;
+  vs_range: RangePosition | null;
 }
+export type RangePosition = "inside" | "below" | "above";
 export interface Flag {
   code: string;
   severity: "high" | "medium" | "info";
@@ -129,6 +131,7 @@ export interface JupiterRoundTrip {
   model_round_trip_pct: number;
   diff_pct: number | null;
   flagged: boolean;
+  vs_range: RangePosition | null;
 }
 export interface TokenSummary {
   mint: string;
