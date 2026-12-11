@@ -65,7 +65,7 @@ const VS_JUPITER: [string, string, string][] = [
   [
     "Before you buy",
     "The price of getting in.",
-    "What it costs to get in and straight back out, so you know the exit before the entry.",
+    "What it costs to get in and back out at today's liquidity, so you know the exit before the entry.",
   ],
   [
     "What can trap you",

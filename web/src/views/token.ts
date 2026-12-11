@@ -198,7 +198,7 @@ function result(r: TradeCheckReport): string {
       <h2 class="max-w-md pb-1 text-xl font-medium sm:text-2xl">of your <span class="num">${usd(c.usd)}</span> is gone between getting in and getting out.</h2>
     </div>
     <p class="mt-4 max-w-2xl text-sm text-muted">At today's liquidity, before the price moves at all. Buying ${usd(c.usd)} gets you
-      <span class="num text-ink-2">${tokens(c.tokens)} ${esc(r.token.symbol)}</span>; selling them straight back returns
+      <span class="num text-ink-2">${tokens(c.tokens)} ${esc(r.token.symbol)}</span>; selling them into the same pools returns
       <span class="num text-ink-2">${usd(c.sell_back_usd)}</span> (${rangeText(c.sell_back_low_usd, c.sell_back_high_usd)}). ${confidenceChip(c.confidence, c.confidence_reasons)}</p>
 
     <dl class="mt-8 grid border-y border-rule sm:grid-cols-3">
