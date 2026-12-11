@@ -5,6 +5,13 @@
 @import "./tokens.css";
 
 @layer base {
+  html {
+    scrollbar-gutter: stable;
+  }
+  h1,
+  h2 {
+    text-wrap: balance;
+  }
   html,
   body {
     overflow-x: clip;
@@ -166,6 +173,12 @@
 
   .loss {
     color: var(--color-loss);
+  }
+  .warn {
+    color: var(--color-warn);
+  }
+  .gain {
+    color: var(--color-fine);
   }
 
   /* Holdings table rows act as disclosure buttons */

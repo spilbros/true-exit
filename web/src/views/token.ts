@@ -1,6 +1,6 @@
 import { ApiError, api, type PoolView, type TradeCheckReport } from "../api";
 import { SizeChart } from "../chart";
-import { cents, esc, parseAmount, pct, price, short, validAmount, signedPct, tokens, usd } from "../format";
+import { cents, esc, lossText, parseAmount, pct, price, sev, short, validAmount, signedPct, tokens, usd } from "../format";
 import type { Cleanup } from "../main";
 import { checkGrid, confidenceChip, errorBox, flagList, jupiterSwapUrl, metaLine, poolTable, priceSource, rangeChip, rangeText, safePref, skeleton, type SafeBudget, budgetToggle, exitFeePct, feeDominated, limitValue, USDC } from "../ui";
 
@@ -176,7 +176,7 @@ function renderSafe(box: HTMLElement, r: TradeCheckReport, use: (size: number) =
 function header(r: TradeCheckReport): string {
   const t = r.token;
   return `<p class="label">Token <a class="link num normal-case" href="${esc(t.solscan_url)}" target="_blank" rel="noopener">${esc(short(t.mint))}</a></p>
-    <h1 class="mt-3 text-3xl font-semibold sm:text-4xl">${esc(t.symbol)} <span class="text-xl font-normal text-muted">${esc(t.name)}</span></h1>
+    <h1 class="mt-3 text-3xl font-semibold sm:text-4xl">${esc(t.symbol)}${t.name && t.name.toLowerCase() !== t.symbol.toLowerCase() ? ` <span class="text-xl font-normal text-muted">${esc(t.name)}</span>` : ""}</h1>
     <p class="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-sm text-muted">
       <span>price <span class="num text-ink-2">${price(t.price_usd)}</span> ${priceSource(t.price_source)}</span>
       <span>sellable liquidity <span class="num text-ink-2">${usd(t.exit_liquidity_usd, { compact: true })}</span></span>
@@ -195,7 +195,7 @@ function result(r: TradeCheckReport): string {
   return `
   <section class="reveal">
     <div class="flex flex-wrap items-end gap-x-8 gap-y-3">
-      <p class="num text-5xl font-medium loss sm:text-6xl">${pct(c.round_trip_pct, c.round_trip_pct < 10 ? 2 : 1)}</p>
+      <p class="num text-5xl font-medium ${sev(c.round_trip_pct)} sm:text-6xl">${pct(Math.max(c.round_trip_pct, 0), c.round_trip_pct < 10 ? 2 : 1)}</p>
       <h2 class="max-w-md pb-1 text-xl font-medium sm:text-2xl">of your <span class="num">${usd(c.usd)}</span> is gone between getting in and getting out.</h2>
     </div>
     <p class="mt-4 max-w-2xl text-sm text-muted">At today's liquidity, before the price moves at all. Buying ${usd(c.usd)} gets you
@@ -205,17 +205,17 @@ function result(r: TradeCheckReport): string {
     <dl class="mt-8 grid border-y border-rule sm:grid-cols-3">
       <div class="py-4 sm:border-r sm:border-rule sm:pr-6">
         <dt class="label">Getting in</dt>
-        <dd class="num mt-1 text-xl loss">−${pct(c.entry_loss_pct)}</dd>
+        <dd class="num mt-1 text-xl ${sev(c.entry_loss_pct)}">${lossText(c.entry_loss_pct, true)}</dd>
         <dd class="mt-1 text-sm text-muted">You pay <span class="num">${usd(c.usd)}</span> for <span class="num">${usd(c.value_usd)}</span> of tokens.</dd>
       </div>
       <div class="border-t border-rule py-4 sm:border-t-0 sm:border-r sm:px-6">
         <dt class="label">Getting out</dt>
-        <dd class="num mt-1 text-xl loss">−${pct(c.exit_loss_pct)}</dd>
+        <dd class="num mt-1 text-xl ${sev(c.exit_loss_pct)}">${lossText(c.exit_loss_pct, true)}</dd>
         <dd class="mt-1 text-sm text-muted">Those tokens sell for <span class="num">${usd(c.sell_back_usd)}</span>.</dd>
       </div>
       <div class="border-t border-rule py-4 sm:border-t-0 sm:pl-6">
         <dt class="label" title="Jupiter's live quotes: buy with USDC, then sell those tokens back to USDC.">Jupiter, same round trip</dt>
-        <dd class="num mt-1 text-xl text-ink">${j?.round_trip_pct != null ? `−${pct(j.round_trip_pct, 2)}` : `<span class="chip chip-loss">no route on Jupiter</span>`}</dd>
+        <dd class="num mt-1 text-xl text-ink">${j?.round_trip_pct != null ? lossText(j.round_trip_pct, true) : `<span class="chip chip-loss">no route on Jupiter</span>`}</dd>
         ${j?.sell_usd != null ? `<dd class="mt-1 text-sm text-muted">Sells back for <span class="num">${cents(j.sell_usd)}</span> vs our <span class="num">${cents(c.sell_back_usd)}</span>: we're <span class="num ${j.flagged ? "loss" : ""}">${signedPct(j.diff_pct, Math.abs(j.diff_pct ?? 0) < 1 ? 2 : 1)}</span> off. ${rangeChip(j.vs_range)}</dd>` : ""}
       </div>
     </dl>

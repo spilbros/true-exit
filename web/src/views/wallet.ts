@@ -1,6 +1,6 @@
 import { ApiError, api, type ExitPlan, type Holding, type PortfolioReport, type SellQuote } from "../api";
 import { SizeChart, interpolate } from "../chart";
-import { esc, pct, price, short, signedPct, tokens, usd } from "../format";
+import { esc, lossText, pct, price, sev, short, signedPct, tokens, usd } from "../format";
 import type { Cleanup } from "../main";
 import {
   checkGrid,
@@ -169,7 +169,7 @@ function reportView(r: PortfolioReport): string {
     <dl class="mt-10 grid border-b border-rule sm:grid-cols-2 sm:gap-x-8 lg:grid-cols-4">
       <div class="border-t border-rule py-4">
         <dt class="label">You'd lose selling everything</dt>
-        <dd class="num mt-1 text-xl loss">−${usd(r.loss_usd)} <span class="text-base">(${pct(r.loss_pct)})</span></dd>
+        <dd class="num mt-1 text-xl ${sev(r.loss_pct)}">−${usd(r.loss_usd)} <span class="text-base">(${pct(r.loss_pct)})</span></dd>
       </div>
       <div class="border-t border-rule py-4">
         <dt class="label flex flex-wrap items-center gap-2" title="For each position, the most you can sell right now losing at most this much to price impact and fees, added up. Stablecoins count in full; blocked tokens count as zero; likely spam is left out."><span>Sellable now at ≤<span data-safe-budget>${safePref.get()}</span>% loss</span> ${budgetToggle(safePref.get(), "Loss budget for sellable value")}</dt>
@@ -204,6 +204,9 @@ function reportView(r: PortfolioReport): string {
     <h2 class="text-xl font-medium">Every position, sold in full today</h2>
     <p class="mt-1 text-sm text-muted">Open a row to pick a smaller size, see the curve and the pools behind it.</p>
     <div class="mt-5 border-t border-rule" role="list">
+      <div class="label grid grid-cols-[minmax(0,1.2fr)_repeat(3,minmax(0,1fr))] gap-x-3 border-b border-rule px-3 py-2 sm:gap-x-4 md:hidden">
+        <span>Token</span><span class="text-right">Paper</span><span class="text-right">You'd get</span><span class="text-right">Lose</span>
+      </div>
       <div class="label hidden grid-cols-[minmax(0,1.4fr)_repeat(4,minmax(0,1fr))_minmax(0,1.1fr)] gap-4 border-b border-rule px-3 py-2 md:grid">
         <span>Token</span><span class="text-right">On paper</span><span class="text-right">You'd get</span><span class="text-right">You'd lose</span><span class="text-right" title="The most of this position you can sell right now within the loss budget">Safe to sell (≤<span data-safe-budget>${safePref.get()}</span>%)</span><span class="text-right">Confidence · flags</span>
       </div>
@@ -264,12 +267,12 @@ function row(h: Holding): string {
       <span class="truncate font-medium text-ink">${esc(h.symbol)}</span>
       ${h.name && h.name.toLowerCase() !== h.symbol.toLowerCase() ? `<span class="hidden truncate text-sm text-faint sm:inline">${esc(h.name)}</span>` : ""}
     </span>
-    <span class="num text-right">${usd(h.paper_usd)}</span>
-    <span class="num text-right text-ink">${h.status === "error" ? "—" : usd(h.receive_usd)}</span>
-    <span class="num text-right ${h.loss_pct >= 2 ? "loss" : "text-muted"}">${h.status === "cash" || h.status === "error" ? "—" : pct(h.loss_pct)}</span>
+    <span class="num whitespace-nowrap text-right text-sm sm:text-base">${usd(h.paper_usd)}</span>
+    <span class="num whitespace-nowrap text-right text-sm text-ink sm:text-base">${h.status === "error" ? "—" : usd(h.receive_usd)}</span>
+    <span class="num whitespace-nowrap text-right text-sm sm:text-base ${h.status === "cash" || h.status === "error" ? "text-muted" : sev(h.loss_pct)}">${h.status === "cash" || h.status === "error" ? "—" : lossText(h.loss_pct)}</span>
     <span class="num hidden text-right text-ink-2 md:block" data-safe-cell="${esc(h.mint)}"></span>
     <span class="col-span-full flex flex-wrap justify-start gap-1.5 md:col-span-1 md:justify-end">${right}</span>`;
-  const grid = "grid grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))] items-center gap-x-4 gap-y-2 px-3 py-3.5 md:grid-cols-[minmax(0,1.4fr)_repeat(4,minmax(0,1fr))_minmax(0,1.1fr)]";
+  const grid = "grid grid-cols-[minmax(0,1.2fr)_repeat(3,minmax(0,1fr))] items-center gap-x-3 sm:gap-x-4 gap-y-2 px-3 py-3.5 md:grid-cols-[minmax(0,1.4fr)_repeat(4,minmax(0,1fr))_minmax(0,1.1fr)]";
   if (!expandable) return `<div role="listitem" class="${grid} border-b border-rule">${inner}</div>`;
   return `<div role="listitem" class="border-b border-rule">
     <button class="row ${grid} w-full scroll-mt-4 text-left" data-row="${esc(h.mint)}" aria-expanded="false" aria-controls="panel-${esc(h.mint)}">${inner}</button>
@@ -362,7 +365,7 @@ function sliderReadout(frac: number, amount: number, symbol: string, paper: numb
     <p class="mt-2 flex flex-wrap items-baseline gap-x-3 text-lg">
       <span class="text-muted">worth <span class="num">${usd(paper)}</span> on screen,</span>
       <span class="text-ink">you'd get <span class="num font-medium">${usd(get)}</span></span>
-      <span class="num loss">−${pct(loss)}</span>
+      <span class="num ${sev(loss)}">${lossText(loss)}</span>
     </p>`;
 }
 

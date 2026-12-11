@@ -1,5 +1,5 @@
 import { api, type Example } from "../api";
-import { esc, pct, short, usd } from "../format";
+import { esc, pct, sev, short, usd } from "../format";
 import { navigate, searchForm } from "../main";
 
 const EXAMPLE_WALLET = "AFR9z9591CwVVu6A5JBRQSSm8p3HXoXyyMj26VVCD7UY";
@@ -124,7 +124,7 @@ function whyNotJupiter(): string {
 function exampleRow(e: Example): string {
   const figures =
     e.paper_usd != null && e.receive_usd != null
-      ? `<span class="num whitespace-nowrap text-sm text-muted sm:text-right">${usd(e.paper_usd, { compact: true })} → <span class="text-ink">${usd(e.receive_usd, { compact: true })}</span>${e.loss_pct != null && e.loss_pct >= 2 ? ` <span class="loss">−${pct(e.loss_pct, 0)}</span>` : ""}</span>`
+      ? `<span class="num whitespace-nowrap text-sm text-muted sm:text-right">${usd(e.paper_usd, { compact: true })} → <span class="text-ink">${usd(e.receive_usd, { compact: true })}</span>${e.loss_pct != null && e.loss_pct >= 1 ? ` <span class="${sev(e.loss_pct)}">−${pct(e.loss_pct, 0)}</span>` : ""}</span>`
       : "";
   return `<li class="border-b border-rule">
     <a href="/wallet/${esc(e.wallet)}" data-nav class="row grid grid-cols-[minmax(0,1fr)] items-baseline gap-x-4 gap-y-1 px-1 py-3 sm:grid-cols-[minmax(0,1fr)_auto]">

@@ -26,6 +26,21 @@ export function pct(v: number | null, digits = 1): string {
   return `${v.toFixed(digits)}%`;
 }
 
+/** Colour for a loss in percent: under 1% neutral, 1-5% amber, over 5% red; a gain is green. */
+export function sev(lossPct: number | null): string {
+  if (lossPct == null || !Number.isFinite(lossPct)) return "text-muted";
+  if (lossPct < -0.05) return "gain";
+  if (lossPct < 1) return "text-ink-2";
+  return lossPct <= 5 ? "warn" : "loss";
+}
+
+/** A loss as "−3.4%", or "+2.1%" when it's actually a gain; two decimals under 10% when `fine`. */
+export function lossText(lossPct: number, fine = false): string {
+  const d = fine && Math.abs(lossPct) < 10 ? 2 : 1;
+  if (Math.abs(lossPct) < 0.5 * 10 ** -d) return pct(0, d);
+  return lossPct < 0 ? `+${pct(-lossPct, d)}` : `−${pct(lossPct, d)}`;
+}
+
 export function signedPct(v: number | null, digits = 1): string {
   if (v == null || !Number.isFinite(v)) return "—";
   return `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(digits)}%`;
