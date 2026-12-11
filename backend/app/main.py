@@ -25,6 +25,7 @@ from app.schemas import Examples, PortfolioReport, Resolved, SearchResults, Sell
 from app.services import demo_finder
 from app.services.buy import BuyError, build_buy, confirm
 from app.services import search as search_service
+from app.services.stats import Stats
 from app.services import token as token_service
 from app.services.portfolio import build_report
 
@@ -63,12 +64,14 @@ async def refresh_examples_forever(hours: float) -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     state["cache"] = TTLCache(data_dir() / "cache.sqlite")
+    state["stats"] = Stats(data_dir() / "stats.sqlite")
     hours = examples_refresh_hours()
     task = asyncio.create_task(refresh_examples_forever(hours)) if hours > 0 else None
     yield
     if task:
         task.cancel()
     state["cache"].close()
+    state["stats"].close()
 
 
 app = FastAPI(title="TrueExit API", version="0.1.0", lifespan=lifespan)
@@ -160,7 +163,17 @@ async def portfolio(wallet: str = Path(description="Solana wallet address")) -> 
         "portfolio %s: %d holdings, coingecko %d calls + %d cached, jupiter %d, %d ms",
         wallet, len(report.holdings), m.coingecko_calls, m.coingecko_cache_hits, m.jupiter_calls, m.duration_ms,
     )
+    try:
+        state["stats"].record(wallet, report.paper_usd, report.receive_usd)
+    except Exception:
+        log.exception("stats record failed")
     return report
+
+
+@app.get("/api/stats")
+def stats() -> dict:
+    """Distinct wallets checked so far and how much of their paper value wouldn't come back out."""
+    return state["stats"].summary()
 
 
 @app.get("/api/examples", response_model=Examples)

@@ -202,6 +202,14 @@ export interface SearchResults {
   hits: SearchHit[];
 }
 
+export interface UsageStats {
+  wallets: number;
+  checks: number;
+  paper_usd: number;
+  lost_usd: number;
+  since: number | null;
+}
+
 export interface Example {
   wallet: string;
   scenario: "stuck" | "blocked" | "liquid" | null;
@@ -296,6 +304,7 @@ async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
 
 export const api = {
   accuracy: (signal?: AbortSignal) => get<Accuracy>("/api/accuracy", signal),
+  stats: () => get<UsageStats>("/api/stats"),
   examples: () => get<Examples>("/api/examples"),
   resolve: (address: string) => get<Resolved>(`/api/resolve/${encodeURIComponent(address)}`),
   search: (q: string) => get<SearchResults>(`/api/search?q=${encodeURIComponent(q)}`),

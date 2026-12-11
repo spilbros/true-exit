@@ -39,6 +39,7 @@ export function renderHome(view: HTMLElement): void {
           <a class="link" href="/token/${EXAMPLE_TOKEN}" data-nav>a pump.fun token</a>
         </p>
       </div>
+      <p class="mt-8 hidden max-w-xl text-sm text-muted" data-stats></p>
     </div>
     <dl class="reveal self-end border-t border-rule">
       ${ROWS.map(
@@ -50,6 +51,23 @@ export function renderHome(view: HTMLElement): void {
   </section>
   ${whyNotJupiter()}`;
   void loadExamples(view);
+  void loadStats(view);
+}
+
+const STATS_MIN_WALLETS = 10; // below this the counter says more about us than about the market
+
+async function loadStats(view: HTMLElement): Promise<void> {
+  const el = view.querySelector<HTMLElement>("[data-stats]");
+  try {
+    const s = await api.stats();
+    if (!el || s.wallets < STATS_MIN_WALLETS) return;
+    el.innerHTML = `<span class="num text-ink-2">${s.wallets.toLocaleString("en-US")}</span> wallets checked so far, holding
+      <span class="num text-ink-2">${usd(s.paper_usd, { compact: true })}</span> on paper.
+      <span class="num loss">${usd(s.lost_usd, { compact: true })}</span> of it would not come back out if sold today.`;
+    el.classList.remove("hidden");
+  } catch {
+    /* the counter is optional */
+  }
 }
 
 const VS_JUPITER: [string, string, string][] = [
