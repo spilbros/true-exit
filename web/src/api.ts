@@ -64,6 +64,7 @@ export interface Holding {
   balance: number;
   price_usd: number | null;
   paper_usd: number;
+  price_source: "onchain" | "coingecko";
   status: "analysed" | "jupiter_only" | "not_tradable" | "cash" | "no_route" | "error";
   status_detail: string | null;
   receive_usd: number;
@@ -135,6 +136,7 @@ export interface TokenSummary {
   name: string;
   decimals: number;
   price_usd: number | null;
+  price_source: "onchain" | "coingecko";
   exit_liquidity_usd: number;
   volume_24h_usd: number | null;
   solscan_url: string;

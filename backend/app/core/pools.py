@@ -109,15 +109,20 @@ PUMPSWAP_FLAT_FEE = 0.003
 PUMP_SUPPLY = 1_000_000_000
 
 
-def pumpswap_fee(mint: str, quote_mint: str, price_in_quote: float) -> tuple[float, str]:
+def pumpswap_fee(
+    mint: str, quote_mint: str, price_in_quote: float, canonical: bool | None = None
+) -> tuple[float, str]:
     """Total PumpSwap fee for selling `mint` into `quote_mint`.
 
-    A pool is treated as canonical when the coin was minted by pump.fun (its
-    vanity mint address ends in "pump") and it trades against SOL or USDC. That
-    misses older pump.fun coins without the suffix; those get the flat fee.
+    Canonical pools (pump.fun graduates trading against SOL or USDC) pay tiered fees.
+    `canonical` comes from the pool account (coin creator set) when it was read
+    on-chain; without it we guess from the vanity "pump" mint suffix, which misses
+    older pump.fun coins.
     """
     tiers = {SOL: PUMPSWAP_TIERS_SOL, USDC: PUMPSWAP_TIERS_USDC}.get(quote_mint)
-    if tiers is None or not mint.endswith("pump") or price_in_quote <= 0:
+    if canonical is None:
+        canonical = mint.endswith("pump")
+    if tiers is None or not canonical or price_in_quote <= 0:
         return PUMPSWAP_FLAT_FEE, "pumpswap flat"
     mcap = price_in_quote * PUMP_SUPPLY
     return next(fee for bound, fee in tiers if mcap < bound), "pumpswap tier"
@@ -142,6 +147,7 @@ class BuiltPool:
     via: str  # mint received from this pool: SOL/USDC/USDT, or an intermediate
     price_drift: float = 0.0  # reported pool price / market price - 1, before re-centring
     via_liquidity_usd: float | None = None  # pair token's own DEX liquidity, when looked up
+    onchain: bool = False  # reserves (and Raydium's fee) read from the pool's vaults, not CoinGecko
 
     @property
     def two_hop(self) -> bool:
@@ -195,6 +201,58 @@ def build_pools(detail: list[dict], mint: str) -> list[BuiltPool]:
         )
         out.append(BuiltPool(pool, fee_src, via))
     return out
+
+
+def with_onchain_reserves(pools: list[BuiltPool], reserves: dict, mint: str) -> list[BuiltPool]:
+    """Swap CoinGecko's balance snapshot for live vault reserves where we have them.
+
+    `reserves` maps pool address -> clients.solana_rpc.Reserves. The pair token's USD
+    price stays CoinGecko's (SOL, USDC: deep markets, no lag worth modelling).
+    """
+    out = []
+    for b in pools:
+        r = reserves.get(b.pool.address)
+        if r is None or b.pool.dex not in CONSTANT_PRODUCT_DEXES:
+            out.append(b)
+            continue
+        if r.base_mint == mint and r.quote_mint == b.via:
+            tok, quote = r.base, r.quote
+        elif r.quote_mint == mint and r.base_mint == b.via:
+            tok, quote = r.quote, r.base
+        else:
+            out.append(b)  # not the pair we think it is: keep the snapshot
+            continue
+        pool = replace(b.pool, token_reserve=tok, quote_reserve=quote)
+        fee_source = b.fee_source
+        if b.pool.dex == "pumpswap" and fee_source.startswith("pumpswap"):
+            fee, fee_source = pumpswap_fee(mint, b.via, quote / tok, canonical=r.pump_canonical)
+            pool = replace(pool, fee=fee)
+        if r.fee is not None:  # Raydium keeps its fee in the pool account: authoritative
+            pool, fee_source = replace(pool, fee=r.fee), "on-chain"
+        out.append(replace(b, pool=pool, fee_source=fee_source, onchain=True))
+    return out
+
+
+def with_quote_prices(pools: list[BuiltPool], prices: dict[str, float]) -> list[BuiltPool]:
+    """Price each pool's pair token at its current USD price where we have one.
+
+    CoinGecko's pool snapshot carries its own quote-token price, which can trail the
+    market: SOL at $61.78 in a MAX pool snapshot while SOL traded at $59.5 (10 Dec 2026)
+    made a correct SOL amount 3.7% too valuable in dollars.
+    """
+    return [
+        replace(b, pool=replace(b.pool, quote_price_usd=prices[b.via])) if prices.get(b.via) else b
+        for b in pools
+    ]
+
+
+def onchain_price_usd(pools: list[BuiltPool]) -> float | None:
+    """Liquidity-weighted spot price across pools read on-chain, or None if there are none."""
+    # Weighted by live depth (quote side x 2), not CoinGecko's possibly stale liquidity figure.
+    live = [(b.spot_price_usd, 2 * b.pool.quote_reserve * b.pool.quote_price_usd)
+            for b in pools if b.onchain and b.spot_price_usd > 0]
+    total = sum(w for _, w in live)
+    return sum(p * w for p, w in live) / total if total > 0 else None
 
 
 def _recentre(pool: Pool, price_usd: float) -> Pool:

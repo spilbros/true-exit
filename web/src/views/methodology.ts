@@ -15,17 +15,19 @@ const CLASS_NAMES: Record<string, [string, string]> = {
 const SOURCES: [string, string, string][] = [
   ["CoinGecko", "/onchain/networks/solana/tokens/{mint}", "Market price, 24h volume and total liquidity of the token"],
   ["CoinGecko", "/onchain/networks/solana/tokens/{mint}/pools", "Every pool the token trades in, with DEX and 24h volume"],
-  ["CoinGecko", "/onchain/networks/solana/pools/multi/{pools}", "Token balances on both sides of each pool, the input to the exit model"],
+  ["CoinGecko", "/onchain/networks/solana/pools/multi/{pools}", "Token balances on both sides of each pool; the exit model's input for every pool we can't read on-chain"],
+  ["CoinGecko", "/simple/token_price/solana", "Current price of SOL, USDC and the other tokens pools pair with, so pool balances convert to dollars at today's rate"],
   ["CoinGecko", "/onchain/networks/solana/tokens/{mint}/info", "Mint and freeze authority, honeypot check, developer holdings"],
   ["CoinGecko", "/onchain/networks/solana/tokens/{mint}/top_holders", "Top-40 holders for concentration, excluding labelled pools"],
   ["CoinGecko", "/onchain/networks/solana/pools/{pool}/liquidity_events", "Liquidity pulled from PumpSwap pools in the last 7 days"],
   ["CoinGecko", "/onchain/wallets/{wallet}/balances", "What a wallet holds"],
   ["Jupiter", "lite-api /swap/v1/quote", "A live quote for the same sell: the reference every estimate is checked against"],
+  ["Solana RPC", "getMultipleAccounts (pool + vault accounts)", "Live reserves of Raydium AMM v4 and PumpSwap pools, Raydium's fee, and PumpSwap's virtual reserves; these pools also set the reference price"],
   ["Solana RPC", "getAccountInfo (Token-2022 mint)", "Transfer fees some tokens charge on every move, folded into the exit"],
 ];
 
 const LIMITS: string[] = [
-  "Pool balances are CoinGecko snapshots, refreshed every minute or so. A pool can move between the snapshot and your sell.",
+  "Classic pools (Raydium AMM v4, PumpSwap) are read from the blockchain at request time. Other pools use CoinGecko snapshots, refreshed every minute or so, and can move between the snapshot and your sell.",
   "Concentrated-liquidity pools (CLMM, DLMM) hold liquidity in price ranges that CoinGecko doesn't report. We model them as if the balances were spread evenly, cap them at what the pool actually holds, and widen the range upward.",
   "Jupiter is a quote, not a filled trade. It is the closest thing to what you would get, but it can change in seconds and it doesn't route through every pool.",
   "The accuracy sample comes from active pools (top volume and trending). Tokens with no trades for days are scored less, and are marked low confidence in the product.",
@@ -115,7 +117,7 @@ function renderAccuracy(box: HTMLElement, a: Accuracy): void {
     )}
     <h3 class="mt-10 font-semibold">By the confidence we showed</h3>
     ${table("Confidence", a.by_confidence.map((r) => [r.confidence, r]))}
-    <p class="mt-2 text-sm text-muted">High confidence has the narrowest ranges, so Jupiter lands just outside them slightly more often than with medium. Low confidence means missing inputs (no recent trades, or a sell larger than the reported liquidity). Its range is ±25% or wider, so it rarely misses, but the point estimate is weak.</p>
+    <p class="mt-2 text-sm text-muted">High confidence means the sell goes almost entirely through classic pools we read on-chain, where the formula is exact. Medium misses mostly on the safe side: concentrated pools hold more depth near the price than we can see, so Jupiter pays more than our top end. Low confidence means missing inputs (no recent trades, or a sell larger than the reported liquidity). Its range is ±25% or wider, so it rarely misses, but the point estimate is weak.</p>
     ${misses(a)}
     <p class="mt-6 text-sm text-muted">
       Every scored sell is in <a class="link" href="/api/accuracy" target="_blank" rel="noopener">the raw data (JSON)</a>.
@@ -264,8 +266,8 @@ function modelSection(): string {
     </p>
     <ol class="mt-6 border-b border-rule">
       ${step(1, "Find every pool", `<p>We list every pool the token trades in on CoinGecko, against SOL, USDC, or any other token. Pump.fun bonding curves (tokens that haven't graduated yet) are skipped: they aren't pools.</p>`)}
-      ${step(2, "Read the balances and fees", `<p>For each pool: how many tokens and how much SOL/USDC it holds right now, and the swap fee. Fees come from the pool's name, PumpSwap's published fee table (1.25% down to 0.30% as the coin's market cap grows), or the DEX default. Tokens that charge a transfer fee (Token-2022) have it added on top, read directly from the Solana blockchain.</p>`)}
-      ${step(3, "Drop dead pools, line up the rest", `<p>A pool whose price is more than 1.5× away from the market price can't absorb a sell (its liquidity has moved out of range), so it's dropped. The rest are re-centred on CoinGecko's market price, because a pool's own snapshot price can lag by several percent.</p>`)}
+      ${step(2, "Read the balances and fees", `<p>For each pool: how many tokens and how much SOL/USDC it holds right now, and the swap fee. Classic pools (Raydium AMM v4, PumpSwap) are read straight from their accounts on the Solana blockchain: the two vault balances, Raydium's fee, and PumpSwap's virtual SOL reserve, which pump.fun requires quotes to include. Other pools come from CoinGecko. Fees come from the pool account, PumpSwap's published fee table (1.25% down to 0.30% as the coin's market cap grows; a pool with a coin creator set is a pump.fun graduate), the pool's name, or the DEX default. Tokens that charge a transfer fee (Token-2022) have it added on top, read directly from the Solana blockchain.</p>`)}
+      ${step(3, "Drop dead pools, line up the rest", `<p>A pool whose price is more than 1.5× away from the market price can't absorb a sell (its liquidity has moved out of range), so it's dropped. The rest are re-centred on one reference price: the live price of the classic pools read on-chain, or CoinGecko's market price when there are none. SOL and USDC are converted at CoinGecko's current aggregated price. Both matter: on 10 Dec 2026 CoinGecko's pool data valued SOL 3.7% above the market, and the model inherited that gap until we stopped using it.</p>`)}
       ${step(4, "Price the sell in each pool", `<p>For a classic pool holding <span class="num">x</span> tokens and <span class="num">y</span> SOL/USDC, with fee <span class="num">f</span>, selling <span class="num">a</span> tokens returns:</p>
         ${formula("out = y · a(1 − f) / (x + a(1 − f))")}
         <p>Concentrated pools are priced with the same formula as a stand-in, capped at the SOL/USDC they actually hold. Pools paired with another token are priced in two steps, through that token.</p>`)}

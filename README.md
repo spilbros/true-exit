@@ -27,13 +27,18 @@ Built for the [CoinGecko x Superteam hackathon](https://superteam.fun/earn/listi
 
 ## How accurate is it
 
-`scripts/accuracy.py` samples tokens from CoinGecko's top-volume and trending Solana pools, sells $20, $100, $1k, $5k and $20k of each through the model, and asks Jupiter for a live quote on the same amount seconds later. The latest published run (10 Dec 2026, 98 tokens, 490 sells; the error bands were not tuned on it):
+`scripts/accuracy.py` samples tokens from CoinGecko's top-volume and trending Solana pools, sells $20, $100, $1k, $5k and $20k of each through the model, and asks Jupiter for a live quote on the same amount seconds later. The latest published run (11 Dec 2026, 100 tokens, 459 scored sells; the error bands were not tuned on it):
 
 | | Jupiter inside our range | Median error |
 |---|---|---|
-| All sells | 97% | 0.52% |
-| $20 sells | 99% | 0.38% |
-| $20k sells | 93% | 1.18% |
+| All sells | 94% | 0.34% |
+| $20 sells | 96% | 0.28% |
+| $20k sells | 91% | 1.12% |
+| High confidence | 100% | 0.25% |
+
+Most misses are on the safe side: Jupiter pays more than the top of our range on concentrated pools, whose hidden depth we under-count.
+
+The previous run (10 Dec, before on-chain reserves) had a 0.52% median error. Reading classic pools on-chain and converting SOL at CoinGecko's aggregated price cut it to 0.34%. Example: for MAX, x·y=k on the Raydium vaults gives 43.4437 SOL, the same as Jupiter's quote to the last digit, while CoinGecko's pool snapshot valued SOL 3.7% too high.
 
 Breakdown by pool type and confidence, the largest misses, and every row: [methodology page](https://trueexit.bucovskij.xyz/methodology), raw data in [`backend/app/accuracy/latest.json`](backend/app/accuracy/latest.json).
 
@@ -46,7 +51,8 @@ CoinGecko's onchain (GeckoTerminal) data is the input to the exit model: without
 | `wallets/{wallet}/balances?networks=solana` | The holdings in a wallet report | 60 s |
 | `networks/solana/tokens/{mint}` | Market price, 24h volume, total liquidity of a token and of pair tokens in two-step exits | 60 s |
 | `networks/solana/tokens/{mint}/pools` | Every pool a token trades in, its DEX, fee in the name, 24h volume | 60 s |
-| `networks/solana/pools/multi/{pools}?include=dex&include_composition=true` | Token balances on both sides of each pool: the reserves the exit model runs on | 60 s |
+| `networks/solana/pools/multi/{pools}?include=dex&include_composition=true` | Token balances on both sides of each pool: the reserves for every pool we don't read on-chain | 60 s |
+| `/api/v3/simple/token_price/solana?contract_addresses=…` | Current price of SOL, USDC, USDT, PUMP, JUP, JitoSOL, USD1: converts pool reserves to dollars | 30 s |
 | `networks/solana/tokens/{mint}/info` | Mint/freeze authority, honeypot check, developer holdings | 6 h |
 | `networks/solana/tokens/{mint}/top_holders?holders=40` | Holder concentration (labelled pools excluded) and "you're a top holder" | 30 min |
 | `networks/solana/pools/{pool}/liquidity_events` | Liquidity pulled from PumpSwap pools in the last 7 days | 10 min |
@@ -57,6 +63,7 @@ CoinGecko is credited on every page that shows its data.
 ## How Solana is used
 
 - **Onchain liquidity.** Every estimate is a constant-product calculation over the live reserves of Solana DEX pools (Raydium, PumpSwap, Orca, Meteora and others), split across pools the way a router would.
+- **On-chain pool reserves.** For Raydium AMM v4 and PumpSwap pools we decode the pool account (`getMultipleAccounts`), read both vault balances, Raydium's fee and pending PnL, and PumpSwap's `virtual_quote_reserves`. These live pools also set the reference price, so CoinGecko's snapshot lag never reaches the estimate. Whether a PumpSwap pool is a pump.fun graduate (tiered fees) comes from its `coin_creator` field.
 - **Solana RPC.** We read Token-2022 mint accounts (`getAccountInfo`, `jsonParsed`) for transfer fees, fold the fee into every sell, and flag tokens whose issuer can raise it.
 - **Solana Actions / Blink.** `GET/POST /api/actions/token/{mint}` implement the Actions spec (v2): buy-size buttons, an amount input, an inline result (`post` response, no transaction) and an `external-link` to the full report. `/actions.json` maps TrueExit token pages to their blink. Since dial.to is paused, `/blink/{mint}` renders the card from the same API.
 - **Jupiter.** Live quotes from Jupiter, Solana's main swap router, are the reference every estimate is checked against. Tokens Jupiter refuses to trade are shown as blocked.
@@ -65,14 +72,14 @@ CoinGecko is credited on every page that shows its data.
 ## Methodology
 
 1. List every pool of the token (CoinGecko), against SOL, USDC or any other priced token. Pump.fun bonding curves are skipped.
-2. Read each pool's balances and fee: from the pool name, PumpSwap's published fee tiers (1.25% to 0.30% by market cap), or the DEX default; add the Token-2022 transfer fee.
-3. Drop pools priced more than 1.5× away from the market (dead liquidity) and re-centre the rest on the market price.
+2. Read each pool's balances and fee: Raydium AMM v4 and PumpSwap pools from the blockchain, others from CoinGecko. Fees come from the pool account, the pool name, PumpSwap's published fee tiers (1.25% to 0.30% by market cap), or the DEX default; add the Token-2022 transfer fee.
+3. Drop pools priced more than 1.5× away from the market (dead liquidity) and re-centre the rest on one reference price: the live on-chain pools' price, or CoinGecko's market price when no pool was read on-chain.
 4. Price a sell of `a` tokens into a pool holding `x` tokens and `y` quote: `out = y·a(1−f) / (x + a(1−f))`. Concentrated-liquidity pools use the same curve as an approximation, capped at what they hold; pools paired with another token are priced in two steps.
 5. Split the sell across pools so every pool ends at the same marginal price (bisection), which maximises the total. `loss = 1 − received / (amount × price)`.
 6. Attach a range: price error between sources, plus terms that grow with sell size / liquidity, wider for concentrated pools and two-step routes. Confidence is high when ≥90% of the money comes from constant-product pools, low when inputs are missing.
 7. Check the full-position estimate against Jupiter; flag gaps over 20%.
 
-Limits, stated on the methodology page: pool balances are snapshots; concentrated pools are approximated; Jupiter is a quote, not a fill; the accuracy sample favours active tokens; liquidity-removal history exists only for PumpSwap pools.
+Limits, stated on the methodology page: balances of pools we can't read on-chain are snapshots; concentrated pools are approximated; Jupiter is a quote, not a fill; the accuracy sample favours active tokens; liquidity-removal history exists only for PumpSwap pools.
 
 ## Run it
 

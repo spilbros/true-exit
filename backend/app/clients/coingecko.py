@@ -15,6 +15,7 @@ import httpx
 from app.clients.cache import TTLCache, cache_key
 
 BASE_URL = "https://pro-api.coingecko.com/api/v3/onchain"
+SIMPLE_TOKEN_PRICE_URL = "https://pro-api.coingecko.com/api/v3/simple/token_price/solana"  # absolute: not onchain
 NETWORK = "solana"
 POOLS_MULTI_MAX = 30  # addresses per /pools/multi call
 TOP_HOLDERS_MAX = 40  # Solana limit for /top_holders
@@ -22,6 +23,7 @@ TOP_HOLDERS_MAX = 40  # Solana limit for /top_holders
 # Cache lifetimes in seconds. Prices and pool balances move fast; token security
 # data (authorities, holder distribution) is refreshed by CoinGecko about daily.
 TTL_MARKET = 60
+TTL_PAIR_PRICES = 30  # CoinGecko refreshes simple prices every 20 s on paid plans
 TTL_HOLDERS = 30 * 60
 TTL_TOKEN_INFO = 6 * 3600
 TTL_LIQUIDITY_EVENTS = 10 * 60
@@ -91,6 +93,24 @@ class CoinGeckoClient:
         """Token attributes: symbol, decimals, price_usd, total_reserve_in_usd, ..."""
         d = await self._get(f"/networks/{NETWORK}/tokens/{mint}")
         return d["data"]["attributes"]
+
+    async def token_prices(self, mints: list[str]) -> dict[str, float]:
+        """Aggregated USD price per mint (/simple/token_price, CoinGecko's cross-market
+        average). Used for the pair tokens (SOL, USDC, ...): pool snapshots and the
+        onchain price endpoint can trail the market by ~0.5-4% for SOL itself."""
+        if not mints:
+            return {}
+        d = await self._get(
+            SIMPLE_TOKEN_PRICE_URL,
+            params={"contract_addresses": ",".join(sorted(mints)), "vs_currencies": "usd"},
+            ttl=TTL_PAIR_PRICES,
+        )
+        out = {}
+        for m, v in d.items():
+            usd = (v or {}).get("usd") if isinstance(v, dict) else None
+            if isinstance(usd, (int, float)) and usd > 0:
+                out[m] = float(usd)
+        return out
 
     async def token_pools(self, mint: str) -> list[dict]:
         """Pools trading the token (no balances; use pools_multi for those)."""

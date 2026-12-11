@@ -2,7 +2,7 @@ import { ApiError, api, type PoolView, type TradeCheckReport } from "../api";
 import { SizeChart } from "../chart";
 import { cents, esc, pct, price, short, signedPct, tokens, usd } from "../format";
 import type { Cleanup } from "../main";
-import { checkGrid, confidenceChip, errorBox, flagList, jupiterSwapUrl, metaLine, poolTable, rangeText, skeleton } from "../ui";
+import { checkGrid, confidenceChip, errorBox, flagList, jupiterSwapUrl, metaLine, poolTable, priceSource, rangeText, skeleton } from "../ui";
 
 const PRESETS = [100, 500, 1_000, 5_000];
 const DEFAULT_USD = 500;
@@ -130,7 +130,7 @@ function header(r: TradeCheckReport): string {
   return `<p class="label">Token <a class="link num normal-case" href="${esc(t.solscan_url)}" target="_blank" rel="noopener">${esc(short(t.mint))}</a></p>
     <h1 class="mt-3 text-3xl font-semibold sm:text-4xl">${esc(t.symbol)} <span class="text-xl font-normal text-muted">${esc(t.name)}</span></h1>
     <p class="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-sm text-muted">
-      <span>price <span class="num text-ink-2">${price(t.price_usd)}</span></span>
+      <span>price <span class="num text-ink-2">${price(t.price_usd)}</span> ${priceSource(t.price_source)}</span>
       <span>sellable liquidity <span class="num text-ink-2">${usd(t.exit_liquidity_usd, { compact: true })}</span></span>
       <span>24h volume <span class="num text-ink-2">${t.volume_24h_usd != null ? usd(t.volume_24h_usd, { compact: true }) : "—"}</span></span>
       <a class="link" href="${esc(t.geckoterminal_url)}" target="_blank" rel="noopener">chart on GeckoTerminal</a>

@@ -13,6 +13,7 @@ import {
   poolTable,
   rangeText,
   skeleton,
+  priceSource,
 } from "../ui";
 
 const QUOTE_DEBOUNCE_MS = 400;
@@ -223,7 +224,7 @@ function row(h: Holding): string {
 }
 
 function detail(h: Holding): string {
-  const links = `<p class="text-xs text-muted"><a class="link num" href="${esc(h.solscan_url)}" target="_blank" rel="noopener">${esc(short(h.mint))}</a> · ${tokens(h.balance)} ${esc(h.symbol)} · price ${price(h.price_usd)}</p>`;
+  const links = `<p class="text-xs text-muted"><a class="link num" href="${esc(h.solscan_url)}" target="_blank" rel="noopener">${esc(short(h.mint))}</a> · ${tokens(h.balance)} ${esc(h.symbol)} · price ${price(h.price_usd)} ${h.status === "analysed" ? priceSource(h.price_source) : ""}</p>`;
   if (!h.exit) {
     return `<div class="space-y-5 px-3 pb-8 pt-2">
       ${links}

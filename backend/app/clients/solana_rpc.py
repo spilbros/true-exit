@@ -1,13 +1,18 @@
-"""Solana JSON-RPC: on-chain facts CoinGecko doesn't carry.
+"""Solana JSON-RPC: on-chain facts CoinGecko doesn't carry, or carries late.
 
-Today: the Token-2022 transfer fee of a mint. A token with a transfer fee keeps
-a share of every transfer, so a seller's pool receives less than they send; the
-exit model has to charge it on top of the pool fee.
+- The Token-2022 transfer fee of a mint. A token with a transfer fee keeps a share
+  of every transfer, so a seller's pool receives less than they send.
+- Live reserves of constant-product pools (Raydium AMM v4, PumpSwap), read from
+  their vault accounts. With x*y=k these give Jupiter's quote for a single-pool
+  route to the last digit (MAX, NAI: 10 Dec 2026), while CoinGecko's price for the
+  same tokens ran 2.5-3.8% high.
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
+import struct
 from dataclasses import dataclass
 
 import httpx
@@ -17,6 +22,70 @@ from app.clients.cache import TTLCache
 PUBLIC_RPC = "https://api.mainnet-beta.solana.com"
 TTL_MINT = 6 * 3600  # fee config rarely changes; a scheduled change is announced epochs ahead
 TTL_EPOCH = 600
+TTL_RESERVES = 15  # a pool moves with every trade; a few seconds keeps one report consistent
+
+RAYDIUM_AMM_V4 = "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8"
+PUMPSWAP = "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA"
+_B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+
+def b58encode(b: bytes) -> str:
+    n = int.from_bytes(b, "big")
+    out = ""
+    while n:
+        n, r = divmod(n, 58)
+        out = _B58[r] + out
+    return "1" * (len(b) - len(b.lstrip(b"\0"))) + out
+
+
+@dataclass(frozen=True)
+class PoolLayout:
+    """Where a pool program keeps its vaults (and, for Raydium, its fee and pending PnL)."""
+    program: str
+    base_mint: str
+    quote_mint: str
+    base_vault: str
+    quote_vault: str
+    fee: float | None = None  # None: program has no fee field we read (PumpSwap: tiers, see core/pools)
+    base_pending: int = 0  # raw units in the vault that are not liquidity (negative: virtual liquidity)
+    quote_pending: int = 0
+    pump_canonical: bool = False  # PumpSwap pool with a coin creator: a pump.fun graduate, tiered fees
+
+
+def parse_pool_account(owner: str, data: bytes) -> PoolLayout | None:
+    """Vault and mint addresses of a constant-product pool account, or None for other programs.
+
+    Raydium AMM v4 (LIQUIDITY_STATE_LAYOUT_V4): swap fee num/den at 176/184, need-take-PnL
+    at 192/200, vaults at 336/368, mints at 400/432.
+    PumpSwap (Anchor `Pool`): 8-byte discriminator, bump u8, index u16, creator, then
+    base mint 43, quote mint 75, LP mint 107, base vault 139, quote vault 171,
+    virtual quote reserves (i128) 245 (pump-fun/pump-public-docs idl/pump_amm.json).
+    """
+    key = lambda o: b58encode(data[o:o + 32])
+    u64 = lambda o: struct.unpack_from("<Q", data, o)[0]
+    if owner == RAYDIUM_AMM_V4 and len(data) >= 464:
+        den = u64(184)
+        return PoolLayout(owner, key(400), key(432), key(336), key(368),
+                          fee=u64(176) / den if den else None, base_pending=u64(192), quote_pending=u64(200))
+    if owner == PUMPSWAP and len(data) >= 203:
+        # virtual_quote_reserves (i128 at 245, after lp_supply, coin_creator and two
+        # flags): pump's docs say quotes must use quote vault + this; 0 on legacy pools.
+        virtual = int.from_bytes(data[245:261], "little", signed=True) if len(data) >= 261 else 0
+        canonical = len(data) >= 243 and any(data[211:243])  # coin_creator set
+        return PoolLayout(owner, key(43), key(75), key(139), key(171), quote_pending=-virtual,
+                          pump_canonical=canonical)
+    return None
+
+
+@dataclass(frozen=True)
+class Reserves:
+    base_mint: str
+    quote_mint: str
+    base: float  # token units, decimals applied
+    quote: float
+    fee: float | None
+    program: str
+    pump_canonical: bool = False
 
 
 @dataclass(frozen=True)
@@ -61,11 +130,17 @@ class SolanaRPC:
         await self._http.aclose()
 
     async def _call(self, method: str, params: list) -> dict | None:
-        async with self._sem:
-            self.calls += 1
-            r = await self._http.post(self._url, json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
-        r.raise_for_status()
-        return r.json().get("result")
+        """One JSON-RPC call; the public endpoint throttles bursts (429), so back off and retry."""
+        for attempt in range(4):
+            async with self._sem:
+                self.calls += 1
+                r = await self._http.post(self._url, json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+            if r.status_code == 429 and attempt < 3:
+                await asyncio.sleep(float(r.headers.get("retry-after") or 0) or 0.4 * 2 ** attempt)
+                continue
+            r.raise_for_status()
+            return r.json().get("result")
+        return None
 
     async def _cached(self, key: str, ttl: float, fetch):
         if self._cache is not None:
@@ -93,3 +168,52 @@ class SolanaRPC:
             return parse_transfer_fee(info, await self.epoch())
         except (httpx.HTTPError, KeyError, TypeError, ValueError):
             return None
+
+    async def _multiple(self, addresses: list[str], encoding: str) -> list[dict | None]:
+        out: list[dict | None] = []
+        for i in range(0, len(addresses), 100):  # RPC limit per call
+            res = await self._call("getMultipleAccounts", [addresses[i:i + 100], {"encoding": encoding}])
+            out.extend((res or {}).get("value") or [None] * len(addresses[i:i + 100]))
+        return out
+
+    async def pool_reserves(self, pools: list[str]) -> dict[str, Reserves]:
+        """Live reserves of the constant-product pools among `pools` (two batched calls).
+
+        Pools of other programs, and any read that fails, are simply left out: the
+        caller keeps CoinGecko's snapshot for them.
+        """
+        if not pools:
+            return {}
+        try:
+            async def fetch():
+                accounts = await self._multiple(pools, "base64")
+                layouts: dict[str, PoolLayout] = {}
+                for addr, acc in zip(pools, accounts):
+                    if acc and isinstance(acc.get("data"), list):
+                        lay = parse_pool_account(acc.get("owner", ""), base64.b64decode(acc["data"][0]))
+                        if lay:
+                            layouts[addr] = lay
+                if not layouts:
+                    return {}
+                vaults = [v for lay in layouts.values() for v in (lay.base_vault, lay.quote_vault)]
+                parsed = await self._multiple(vaults, "jsonParsed")
+                amounts: dict[str, tuple[int, int]] = {}
+                for v, acc in zip(vaults, parsed):
+                    info = (((acc or {}).get("data") or {}).get("parsed") or {}).get("info") if acc else None
+                    ta = (info or {}).get("tokenAmount") or {}
+                    if "amount" in ta:
+                        amounts[v] = (int(ta["amount"]), int(ta["decimals"]))
+                out = {}
+                for addr, lay in layouts.items():
+                    if lay.base_vault not in amounts or lay.quote_vault not in amounts:
+                        continue
+                    (b_raw, b_dec), (q_raw, q_dec) = amounts[lay.base_vault], amounts[lay.quote_vault]
+                    base = max(b_raw - lay.base_pending, 0) / 10 ** b_dec
+                    quote = max(q_raw - lay.quote_pending, 0) / 10 ** q_dec
+                    if base > 0 and quote > 0:
+                        out[addr] = [lay.base_mint, lay.quote_mint, base, quote, lay.fee, lay.program, lay.pump_canonical]
+                return out
+            raw = await self._cached("rpc:reserves:v2:" + ",".join(sorted(pools)), TTL_RESERVES, fetch)
+            return {a: Reserves(*v) for a, v in (raw or {}).items()}
+        except (httpx.HTTPError, KeyError, TypeError, ValueError, struct.error):
+            return {}

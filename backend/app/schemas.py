@@ -79,6 +79,7 @@ class Holding(BaseModel):
     balance: float
     price_usd: float | None
     paper_usd: float
+    price_source: Literal["onchain", "coingecko"] = "coingecko"
     status: Literal["analysed", "jupiter_only", "not_tradable", "cash", "no_route", "error"]
     status_detail: str | None = None
     receive_usd: float  # selling 100%
@@ -156,6 +157,7 @@ class TokenSummary(BaseModel):
     name: str
     decimals: int
     price_usd: float | None
+    price_source: Literal["onchain", "coingecko"] = "coingecko"
     exit_liquidity_usd: float
     volume_24h_usd: float | None
     solscan_url: str

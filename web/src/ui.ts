@@ -120,3 +120,10 @@ export function metaLine(m: { coingecko_calls: number; coingecko_cache_hits: num
   const total = m.coingecko_calls + m.coingecko_cache_hits;
   return `Built from ${total} CoinGecko API responses (pools, balances, holders, token info; ${m.coingecko_cache_hits} from our 60-second cache) and ${m.jupiter_calls} Jupiter quotes · ${(m.duration_ms / 1000).toFixed(1)} s`;
 }
+
+/** Where a price came from, as a short suffix with the detail in a tooltip. */
+export function priceSource(src: "onchain" | "coingecko"): string {
+  return src === "onchain"
+    ? `<span class="text-fine" title="Read from the token's Raydium / PumpSwap pool accounts on Solana just now, not from a cached feed">· live on-chain</span>`
+    : `<span title="CoinGecko market price; this token has no classic pool we can read on-chain">· CoinGecko</span>`;
+}

@@ -10,12 +10,17 @@ from app.clients.coingecko import CoinGeckoClient
 from app.clients.solana_rpc import SolanaRPC, TransferFee
 from app.core.pools import (
     EXIT_MINTS,
+    USDC,
     VIA_LOOKUPS,
     BuiltPool,
+    CONSTANT_PRODUCT_DEXES,
     build_pools,
     exit_pool_addresses,
     exit_side,
+    onchain_price_usd,
     reconcile_prices,
+    with_onchain_reserves,
+    with_quote_prices,
 )
 
 
@@ -24,6 +29,7 @@ class TokenLiquidity:
     pools: list[BuiltPool] = field(default_factory=list)
     volume_24h_usd: float | None = None  # across the token's exit pools, from the pool listing
     transfer_fee: TransferFee | None = None  # Token-2022 transfer fee; None if not checked
+    price_source: str = "coingecko"  # "onchain": the reference price comes from live pool reserves
 
 
 def with_transfer_fee(pools: list[BuiltPool], fee: TransferFee | None) -> list[BuiltPool]:
@@ -57,9 +63,17 @@ async def load_token_liquidity(
     addresses = exit_pool_addresses(listing, mint)
     if not addresses:
         return TokenLiquidity([], volume, fee)
-    built = reconcile_prices(build_pools(await cg.pools_multi(addresses), mint), market_price_usd)
+    built = build_pools(await cg.pools_multi(addresses), mint)
+    built = with_quote_prices(built, await _pair_prices(cg, {b.via for b in built}))
+    if rpc:
+        cp = [b.pool.address for b in built if b.pool.dex in CONSTANT_PRODUCT_DEXES]
+        built = with_onchain_reserves(built, await rpc.pool_reserves(cp), mint)
+    live_price = onchain_price_usd(built)
+    # Live constant-product pools are where the price is actually made; CoinGecko's
+    # price can trail them by a few percent, which the exit would inherit.
+    built = reconcile_prices(built, live_price or market_price_usd)
     built = await with_via_liquidity(cg, built)
-    return TokenLiquidity(with_transfer_fee(built, fee), volume, fee)
+    return TokenLiquidity(with_transfer_fee(built, fee), volume, fee, "onchain" if live_price else "coingecko")
 
 
 async def with_via_liquidity(cg: CoinGeckoClient, pools: list[BuiltPool]) -> list[BuiltPool]:
@@ -78,6 +92,21 @@ async def with_via_liquidity(cg: CoinGeckoClient, pools: list[BuiltPool]) -> lis
         for v, t in zip(vias, found) if not isinstance(t, BaseException)
     }
     return [replace(b, via_liquidity_usd=liq[b.via]) if b.via in liq else b for b in pools]
+
+
+async def _pair_prices(cg: CoinGeckoClient, vias: set[str]) -> dict[str, float]:
+    """Fresh prices of the vetted pair tokens, in USDC: Jupiter pays out USDC, so that is
+    the dollar every figure here is in. One cached call shared by a whole wallet."""
+    if not vias & EXIT_MINTS:
+        return {}
+    try:
+        usd = await cg.token_prices(sorted(EXIT_MINTS))  # same key for every token: cache hits
+    except Exception:  # noqa: BLE001 - a missing price only means keeping the snapshot's
+        return {}
+    usdc = usd.get(USDC)
+    if not usdc:
+        return {}
+    return {m: p / usdc for m, p in usd.items()}
 
 
 async def _none() -> None:

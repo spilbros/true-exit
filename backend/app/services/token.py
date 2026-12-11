@@ -169,7 +169,9 @@ async def trade_check(
     return TradeCheckReport(
         token=TokenSummary(
             mint=mint, symbol=t.get("symbol") or "?", name=t.get("name") or "", decimals=decimals,
-            price_usd=price, exit_liquidity_usd=ctx.exit_liquidity_usd,
+            price_usd=pools[0].spot_price_usd if pools and ctx.liquidity.price_source == "onchain" else price,
+            price_source=ctx.liquidity.price_source if pools else "coingecko",
+            exit_liquidity_usd=ctx.exit_liquidity_usd,
             volume_24h_usd=ctx.liquidity.volume_24h_usd,
             solscan_url=SOLSCAN_TOKEN + mint, geckoterminal_url=GECKOTERMINAL_TOKEN + mint,
         ),

@@ -68,6 +68,12 @@ async def analyse_holding(
             **base, status="error", status_detail="Could not load pool data from CoinGecko.",
             receive_usd=0.0, receive_low_usd=0.0, receive_high_usd=0.0, loss_usd=0.0, loss_pct=0.0,
         )
+    if ctx.liquidity.price_source == "onchain" and ctx.liquidity.pools:
+        # The live pools' price, not CoinGecko's (which can trail by a few percent):
+        # "on paper" and "you'd get" then rest on the same price.
+        price = ctx.liquidity.pools[0].spot_price_usd
+        paper = balance * price
+        base.update(price_usd=price, paper_usd=paper, price_source="onchain")
     pos = analyse_position(
         ctx.liquidity.pools, balance, has_market_price=price is not None, volume_24h_usd=ctx.liquidity.volume_24h_usd
     )
