@@ -291,12 +291,14 @@ function riskSection(): string {
   const checks: [string, string][] = [
     ["Mint authority", "Someone can still create new tokens and dilute holders."],
     ["Freeze authority", "Someone can freeze your token account so you can't sell."],
-    ["Transfer fee", "A Token-2022 fee taken on every transfer, and whether the issuer can raise it."],
+    ["Transfer fee", "A Token-2022 fee taken on every transfer, flagged from 1%, and whether the issuer can raise it."],
     ["Honeypot", "CoinGecko's check for tokens that can be bought but not sold."],
-    ["Top-10 holders", "Share of supply in the ten largest wallets, not counting labelled pools or your own wallet."],
+    ["Top-10 holders", "Share of supply in the ten largest wallets, not counting labelled pools or your own wallet. Medium from 25%, high from 50%."],
     ["You're a top holder", "Your position is large enough that your own sell is the market."],
-    ["Thin liquidity", "Total pool liquidity is small next to your position."],
-    ["Liquidity pulled", "Liquidity removed from PumpSwap pools in the last 7 days, as a share of what was there."],
+    ["Thin liquidity", "All pools together hold under $50K (medium) or under $10K (high)."],
+    ["Exit cost", "What your size loses getting out (whole position, or the pre-trade round trip): medium from 10%, high from 30%."],
+    ["Developer share", "Share of supply the creator still holds: flagged from 5%."],
+    ["Liquidity pulled", "Liquidity removed from PumpSwap pools in the last 7 days, as a share of what was there: medium from 10%, high from 30%."],
   ];
   return `
   <section id="risk" class="mt-16 scroll-mt-8">

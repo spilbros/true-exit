@@ -72,17 +72,24 @@ export function flagList(flags: Flag[]): string {
     .join("")}</ul>`;
 }
 
-const CHECK_NAMES: Record<string, string> = {
-  mint_authority: "Mint authority",
-  freeze_authority: "Freeze authority",
-  honeypot: "Honeypot",
-  developer_holding: "Developer share",
-  holder_concentration: "Holder concentration",
-  thin_liquidity: "Pool liquidity over $50K",
-  exit_cost: "Exit cost at this size under 10%",
-  recent_trades: "Recent trades",
-  liquidity_removal: "Liquidity pulled (7d)",
-  transfer_fee: "Transfer fee",
+/** Each check as the condition that passes, and what flags it (thresholds from backend/app/core/risk.py). */
+const CHECK_NAMES: Record<string, [string, string]> = {
+  mint_authority: ["No mint authority", "Flagged when someone can still create new tokens and dilute holders."],
+  freeze_authority: ["No freeze authority", "Flagged when someone can freeze token accounts, which would stop you selling."],
+  honeypot: ["Not a honeypot", "CoinGecko's check for tokens that can be bought but not sold."],
+  developer_holding: ["Developer holds under 5%", "Share of supply in the creator's wallet; 5% or more is flagged."],
+  holder_concentration: [
+    "Top 10 holders under 25%",
+    "Share of supply in the ten largest wallets, not counting labelled pools or your own wallet. 25% or more is a medium flag, 50% or more high.",
+  ],
+  thin_liquidity: ["Pool liquidity over $50K", "All pools together: under $50K is a medium flag, under $10K high."],
+  exit_cost: ["Exit cost at this size under 10%", "What this size loses getting out: 10% or more is a medium flag, 30% or more high."],
+  recent_trades: ["Traded in the last 24 hours", "No trades or no price in 24 hours makes every estimate low confidence."],
+  liquidity_removal: [
+    "Under 10% of liquidity pulled (7d)",
+    "Liquidity removed from PumpSwap pools in the last 7 days, against what was there: 10% or more is a medium flag, 30% or more high. Other DEXes don't report removals.",
+  ],
+  transfer_fee: ["Transfer fee under 1%", "A Token-2022 fee kept from every transfer: 1% or more is flagged, and noted when the issuer can change it."],
 };
 
 export function checkGrid(checks: Record<string, CheckStatus>): string {
@@ -94,7 +101,7 @@ export function checkGrid(checks: Record<string, CheckStatus>): string {
           ? `<span class="loss">flagged</span>`
           : `<span class="text-faint" title="CoinGecko has no data for this check on this token.">no data</span>`;
     return `<div class="flex justify-between gap-4 border-b border-rule py-1.5 text-sm last:border-0">
-      <span class="text-muted">${CHECK_NAMES[k] ?? esc(k)}</span><span class="label">${mark}</span></div>`;
+      <span class="text-muted" title="${esc(CHECK_NAMES[k]?.[1] ?? "")}">${CHECK_NAMES[k]?.[0] ?? esc(k)}</span><span class="label">${mark}</span></div>`;
   });
   return `<div>${rows.join("")}</div>`;
 }
