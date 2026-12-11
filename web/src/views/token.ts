@@ -1,6 +1,6 @@
 import { ApiError, api, type PoolView, type TradeCheckReport } from "../api";
 import { SizeChart } from "../chart";
-import { cents, esc, pct, price, short, signedPct, tokens, usd } from "../format";
+import { cents, esc, parseAmount, pct, price, short, validAmount, signedPct, tokens, usd } from "../format";
 import type { Cleanup } from "../main";
 import { checkGrid, confidenceChip, errorBox, flagList, jupiterSwapUrl, metaLine, poolTable, priceSource, rangeChip, rangeText, safePref, skeleton, type SafeBudget, budgetToggle, exitFeePct, feeDominated, limitValue, USDC } from "../ui";
 
@@ -12,7 +12,8 @@ export function renderToken(view: HTMLElement, mint: string): Cleanup {
   let chart: SizeChart | null = null;
   let ctl: AbortController | null = null;
   let timer = 0;
-  const initial = Number(new URLSearchParams(location.search).get("usd")) || DEFAULT_USD;
+  const fromUrl = parseAmount(new URLSearchParams(location.search).get("usd") ?? "");
+  const initial = validAmount(fromUrl) ? fromUrl : DEFAULT_USD;
 
   view.innerHTML = `
     <div data-head><p class="label">Token ${esc(short(mint))}</p><div class="mt-4 space-y-3">${skeleton(["h-10 w-64", "w-80"])}</div></div>
@@ -86,8 +87,8 @@ export function renderToken(view: HTMLElement, mint: string): Cleanup {
   };
 
   const submit = () => {
-    const v = Number(input.value.replace(/[$,\s]/g, ""));
-    if (!Number.isFinite(v) || v <= 0 || v > 10_000_000) {
+    const v = parseAmount(input.value);
+    if (!validAmount(v)) {
       sizeError.textContent = "Enter an amount between $1 and $10,000,000.";
       sizeError.classList.remove("hidden");
       input.setAttribute("aria-invalid", "true");

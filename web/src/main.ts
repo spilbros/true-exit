@@ -47,7 +47,14 @@ function bindSearch(scope: HTMLElement): void {
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       const q = input.value.trim();
-      if (!SOLANA_ADDRESS.test(q)) return fail("That isn't a Solana address. It should be 32–44 letters and digits.");
+      if (!q) return fail("Paste a Solana wallet or token address.");
+      if (/^0x[0-9a-fA-F]+$/.test(q)) return fail("That's an Ethereum/EVM address. TrueExit works with Solana addresses only.");
+      if (!SOLANA_ADDRESS.test(q))
+        return fail(
+          /^[A-Za-z0-9$]{1,12}$/.test(q)
+            ? "Paste the token's mint address (from Solscan or Jupiter). Symbols aren't unique on Solana, so we don't search by them."
+            : "That isn't a Solana address. It should be 32–44 letters and digits.",
+        );
       button.setAttribute("aria-busy", "true");
       button.textContent = "Checking…";
       try {

@@ -43,3 +43,14 @@ export function short(address: string): string {
 export function esc(s: string | null | undefined): string {
   return (s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 }
+
+/** "$1,500" -> 1500, "1,5" -> 1.5 (a lone comma before 1-2 digits is a decimal comma), junk -> NaN. */
+export function parseAmount(raw: string): number {
+  let t = raw.replace(/[$\s]/g, "");
+  if (/^\d+,\d{1,2}$/.test(t)) t = t.replace(",", ".");
+  else t = t.replace(/,/g, "");
+  return /^\d*\.?\d+$/.test(t) ? Number(t) : NaN;
+}
+
+/** A dollar amount the API accepts. */
+export const validAmount = (v: number) => Number.isFinite(v) && v >= 1 && v <= 10_000_000;
