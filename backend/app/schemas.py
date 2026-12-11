@@ -104,6 +104,8 @@ class Holding(BaseModel):
     flags: list[Flag] = []
     checks: dict[str, Literal["ok", "flagged", "unavailable"]] = {}
     solscan_url: str
+    likely_spam: bool = False  # left out of the wallet totals
+    spam_reason: str | None = None
 
 
 class ReportMeta(BaseModel):
@@ -127,6 +129,8 @@ class PortfolioReport(BaseModel):
     holdings: list[Holding]
     skipped_count: int  # dust, unpriced or beyond the analysis limit
     skipped_usd: float
+    spam_count: int = 0  # holdings marked likely_spam, not in paper/receive
+    spam_usd: float = 0.0  # their paper value
     meta: ReportMeta
 
 

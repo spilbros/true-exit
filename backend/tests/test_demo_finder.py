@@ -8,7 +8,7 @@ from app.services.demo_finder import Candidate, Holding, Scored, pick_examples
 
 
 def scored(wallet, paper, receive, quoted=4, in_range=4, statuses=("analysed",), status_usd=0.0):
-    holdings = [SimpleNamespace(status=s, paper_usd=status_usd) for s in statuses]
+    holdings = [SimpleNamespace(status=s, paper_usd=status_usd, likely_spam=False) for s in statuses]
     report = SimpleNamespace(
         paper_usd=paper, receive_usd=receive, loss_usd=paper - receive,
         loss_pct=(1 - receive / paper) * 100, holdings=holdings,

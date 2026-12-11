@@ -348,6 +348,10 @@ function riskSection(): string {
         <dt class="text-ink">${k}</dt><dd class="text-sm text-ink-2">${v}</dd></div>`,
       )
       .join("")}</dl>
+    <h3 class="mt-10 font-semibold">What a wallet total counts</h3>
+    <p class="mt-2 text-sm text-ink-2">USDC and USDT count at face value. SOL is a position like any other: it has an exit cost, small as it is.
+      Holdings CoinGecko flags as honeypots, or whose pools hold under $1,000 in total, are left out of both "on paper" and "you'd get" and listed apart as likely spam: airdropped tokens often carry a price with nothing behind it.
+      A token Jupiter refuses to route but that has real pools stays in, as a 100% loss. Holdings under $1 are dust and skipped.</p>
   </section>`;
 }
 

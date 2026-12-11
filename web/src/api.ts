@@ -79,6 +79,8 @@ export interface Holding {
   flags: Flag[];
   checks: Record<string, CheckStatus>;
   solscan_url: string;
+  likely_spam: boolean;
+  spam_reason: string | null;
 }
 export interface ReportMeta {
   generated_at: string;
@@ -100,6 +102,8 @@ export interface PortfolioReport {
   holdings: Holding[];
   skipped_count: number;
   skipped_usd: number;
+  spam_count: number;
+  spam_usd: number;
   meta: ReportMeta;
 }
 export interface RoundTripPoint {

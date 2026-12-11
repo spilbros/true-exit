@@ -147,12 +147,15 @@ function loadingState(wallet: string): string {
 }
 
 function reportView(r: PortfolioReport): string {
-  const analysed = r.holdings.filter((h) => h.status === "analysed" && h.jupiter?.quote_usd != null);
+  if (!r.holdings.length) return emptyView(r);
+  const kept = r.holdings.filter((h) => !h.likely_spam);
+  const spam = r.holdings.filter((h) => h.likely_spam);
+  const analysed = kept.filter((h) => h.status === "analysed" && h.jupiter?.quote_usd != null);
   const jupTotal = analysed.reduce((s, h) => s + h.jupiter!.quote_usd!, 0);
   const modelTotal = analysed.reduce((s, h) => s + h.jupiter!.model_usd, 0); // the pool model before any Jupiter adjustment
   const jupDiff = jupTotal ? (modelTotal / jupTotal - 1) * 100 : null;
-  const holdingYou = r.holding_you.map((m) => r.holdings.find((h) => h.mint === m)!).filter(Boolean);
-  const stuck = r.holdings.filter((h) => h.status === "not_tradable" || h.status === "no_route");
+  const holdingYou = r.holding_you.map((m) => kept.find((h) => h.mint === m)!).filter(Boolean);
+  const stuck = kept.filter((h) => h.status === "not_tradable" || h.status === "no_route");
   const stuckUsd = stuck.reduce((a, h) => a + h.paper_usd, 0);
   const one = stuck.length === 1;
 
@@ -169,7 +172,7 @@ function reportView(r: PortfolioReport): string {
         <dd class="num mt-1 text-xl loss">−${usd(r.loss_usd)} <span class="text-base">(${pct(r.loss_pct)})</span></dd>
       </div>
       <div class="border-t border-rule py-4">
-        <dt class="label flex flex-wrap items-center gap-2" title="For each position, the most you can sell right now losing at most this much to price impact and fees, added up. Cash counts in full; blocked tokens count as zero."><span>Sellable now at ≤<span data-safe-budget>${safePref.get()}</span>% loss</span> ${budgetToggle(safePref.get(), "Loss budget for sellable value")}</dt>
+        <dt class="label flex flex-wrap items-center gap-2" title="For each position, the most you can sell right now losing at most this much to price impact and fees, added up. Stablecoins count in full; blocked tokens count as zero; likely spam is left out."><span>Sellable now at ≤<span data-safe-budget>${safePref.get()}</span>% loss</span> ${budgetToggle(safePref.get(), "Loss budget for sellable value")}</dt>
         <dd class="num mt-1 text-xl text-ink" data-safe-total></dd>
       </div>
       <div class="border-t border-rule py-4">
@@ -204,8 +207,17 @@ function reportView(r: PortfolioReport): string {
       <div class="label hidden grid-cols-[minmax(0,1.4fr)_repeat(4,minmax(0,1fr))_minmax(0,1.1fr)] gap-4 border-b border-rule px-3 py-2 md:grid">
         <span>Token</span><span class="text-right">On paper</span><span class="text-right">You'd get</span><span class="text-right">You'd lose</span><span class="text-right" title="The most of this position you can sell right now within the loss budget">Safe to sell (≤<span data-safe-budget>${safePref.get()}</span>%)</span><span class="text-right">Confidence · flags</span>
       </div>
-      ${r.holdings.map(row).join("")}
+      ${kept.map(row).join("")}
     </div>
+    ${
+      spam.length
+        ? `<details class="mt-6"><summary class="cursor-pointer select-none text-sm text-ink-2 hover:text-ink">
+            <span class="num">${spam.length}</span> ${spam.length === 1 ? "holding" : "holdings"} worth <span class="num">${usd(r.spam_usd)}</span> on paper left out as likely spam</summary>
+            <p class="mt-2 max-w-3xl text-sm text-muted">Tokens CoinGecko flags as honeypots, or whose pools hold under $1,000 in total. Airdropped spam often shows a price with nothing behind it, so these are not in "on paper" or in what you'd get.</p>
+            <div class="mt-3 border-t border-rule" role="list">${spam.map(row).join("")}</div>
+          </details>`
+        : ""
+    }
     ${r.skipped_count ? `<p class="mt-3 text-xs text-muted">${r.skipped_count} more holdings worth ${usd(r.skipped_usd)} in total are dust or have no price and are left out.</p>` : ""}
   </section>
 
@@ -214,11 +226,25 @@ function reportView(r: PortfolioReport): string {
   </p>`;
 }
 
+function emptyView(r: PortfolioReport): string {
+  return `<section class="reveal py-6">
+    <p class="label">Wallet <a class="link num normal-case" href="https://solscan.io/account/${esc(r.wallet)}" target="_blank" rel="noopener">${esc(short(r.wallet))}</a></p>
+    <h1 class="mt-4 font-display text-3xl font-semibold">This wallet holds no priced tokens.</h1>
+    <p class="mt-4 max-w-2xl text-ink-2">${
+      r.skipped_count
+        ? `CoinGecko lists ${r.skipped_count} ${r.skipped_count === 1 ? "holding" : "holdings"} here worth ${usd(r.skipped_usd)} in total: dust under $1, or tokens with no price.`
+        : "CoinGecko lists no token balances for it on Solana."
+    } Try one of the example wallets, or paste a token address to check it before you buy.</p>
+    <p class="mt-6"><a class="btn btn-ghost px-4 py-2 text-sm" href="/" data-nav>Example wallets</a></p>
+  </section>`;
+}
+
 function row(h: Holding): string {
   const expandable = h.status !== "cash";
   const flagCount = h.flags.filter((f) => f.severity !== "info").length;
-  const right =
-    h.status === "cash"
+  const right = h.likely_spam
+    ? `<span class="chip chip-warn" title="${esc(h.spam_reason ?? "")}">likely spam</span>`
+    : h.status === "cash"
       ? `<span class="chip chip-neutral">cash</span>`
       : h.status === "error"
         ? `<span class="chip chip-warn">no data</span>`
@@ -249,9 +275,12 @@ function row(h: Holding): string {
 
 function detail(h: Holding): string {
   const links = `<p class="text-xs text-muted"><a class="link num" href="${esc(h.solscan_url)}" target="_blank" rel="noopener">${esc(short(h.mint))}</a> · ${tokens(h.balance)} ${esc(h.symbol)} · price ${price(h.price_usd)} ${h.status === "analysed" ? priceSource(h.price_source) : ""}</p>`;
+  const spamNote = h.likely_spam
+    ? `<p class="text-sm text-ink-2">Left out of the wallet totals as likely spam: ${esc(h.spam_reason ?? "")}</p>`
+    : "";
   if (!h.exit) {
     return `<div class="space-y-5 px-3 pb-8 pt-2">
-      ${links}
+      ${links}${spamNote}
       <p class="text-ink">${esc(h.status_detail ?? "No exit data for this token.")}</p>
       ${h.status === "jupiter_only" ? `<p><a class="btn btn-ghost px-4 py-2 text-sm" href="${esc(jupiterSwapUrl("sell", h.mint))}" target="_blank" rel="noopener">Sell on Jupiter ↗</a></p>` : ""}
       ${h.flags.length ? flagList(h.flags) : ""}
@@ -260,7 +289,7 @@ function detail(h: Holding): string {
   const e = h.exit;
   return `<div class="reveal grid gap-8 px-3 pb-10 pt-2 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
     <div class="min-w-0 space-y-6">
-      ${links}
+      ${links}${spamNote}
       <div>
         <label class="label" for="s-${esc(h.mint)}">How much would you sell?</label>
         <input id="s-${esc(h.mint)}" type="range" min="1" max="100" value="100" step="1" class="range mt-4" data-slider />
@@ -332,7 +361,7 @@ function bindSafe(scope: HTMLElement, r: PortfolioReport): void {
     let total = 0;
     for (const h of r.holdings) {
       const v = safeUsd(h, b);
-      total += v ?? 0;
+      if (!h.likely_spam) total += v ?? 0;
       const cell = scope.querySelector<HTMLElement>(`[data-safe-cell="${CSS.escape(h.mint)}"]`);
       if (cell) cell.innerHTML = v == null ? "—" : v >= h.paper_usd * 0.999 && v > 0 ? `<span class="text-muted">all</span>` : usd(v);
     }

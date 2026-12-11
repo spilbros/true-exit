@@ -89,7 +89,8 @@ class Scored:
 
     @property
     def blocked_usd(self) -> float:
-        return sum(h.paper_usd for h in self.report.holdings if h.status in ("not_tradable", "jupiter_only", "no_route"))
+        return sum(h.paper_usd for h in self.report.holdings
+                   if h.status in ("not_tradable", "jupiter_only", "no_route") and not h.likely_spam)
 
     @property
     def usable(self) -> bool:
