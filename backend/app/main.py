@@ -21,9 +21,10 @@ from app.clients.coingecko import CoinGeckoClient
 from app.clients.jupiter import JupiterClient
 from app.clients.solana_rpc import SolanaRPC
 from app.config import coingecko_api_key, data_dir, examples_refresh_hours, public_base_url, solana_rpc_url
-from app.schemas import Examples, PortfolioReport, Resolved, SellQuote, TradeCheckReport
+from app.schemas import Examples, PortfolioReport, Resolved, SearchResults, SellQuote, TradeCheckReport
 from app.services import demo_finder
 from app.services.buy import BuyError, build_buy, confirm
+from app.services import search as search_service
 from app.services import token as token_service
 from app.services.portfolio import build_report
 
@@ -112,6 +113,13 @@ async def resolve(address: str = Path(description="Solana wallet or token mint a
     """Tell a token mint from a wallet, so one input box can take either."""
     _check_address(address)
     return await _run(f"resolve {address}", lambda cg, _jup, rpc=None, **_: token_service.resolve(cg, address, rpc))
+
+
+@app.get("/api/search", response_model=SearchResults)
+async def search(q: str = Query(min_length=2, max_length=40, description="Token symbol or name")) -> SearchResults:
+    """Solana tokens matching a symbol or name, most traded first (CoinGecko onchain search)."""
+    q = q.strip()
+    return await _run(f"search {q}", lambda cg, _jup, **_: search_service.search(cg, q))
 
 
 @app.get("/api/token/{mint}/check", response_model=TradeCheckReport)

@@ -211,6 +211,20 @@ class Resolved(BaseModel):
     symbol: str | None = None
 
 
+class SearchHit(BaseModel):
+    mint: str
+    symbol: str
+    name: str
+    liquidity_usd: float
+    volume_24h_usd: float
+    pools: int
+
+
+class SearchResults(BaseModel):
+    query: str
+    hits: list[SearchHit]
+
+
 class Example(BaseModel):
     wallet: str
     scenario: Literal["stuck", "blocked", "liquid"] | None = None

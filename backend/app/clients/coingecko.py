@@ -28,6 +28,7 @@ TTL_PAIR_PRICES = 30  # CoinGecko refreshes simple prices every 20 s on paid pla
 TTL_HOLDERS = 30 * 60
 TTL_TOKEN_INFO = 6 * 3600
 TTL_LIQUIDITY_EVENTS = 10 * 60
+TTL_SEARCH = 10 * 60
 
 
 class NotTracked(Exception):
@@ -181,6 +182,14 @@ class CoinGeckoClient:
                 raise NotTracked(pool) from e
             raise
         return d["data"]
+
+    async def search_pools(self, query: str) -> dict:
+        """Pools whose token name, symbol or address matches `query`, with both tokens included."""
+        return await self._get(
+            "/search/pools",
+            params={"query": query, "network": NETWORK, "include": "base_token,quote_token"},
+            ttl=TTL_SEARCH,
+        )
 
     async def trending_pools(self, page: int = 1) -> list[dict]:
         d = await self._get(f"/networks/{NETWORK}/trending_pools", params={"page": page})

@@ -54,6 +54,7 @@ CoinGecko's onchain (GeckoTerminal) data is the input to the exit model: without
 | `networks/solana/tokens/{mint}` | Market price, 24h volume, total liquidity of a token and of pair tokens in two-step exits | 60 s |
 | `networks/solana/tokens/{mint}/pools` | Every pool a token trades in, its DEX, fee in the name, 24h volume | 60 s |
 | `networks/solana/pools/multi/{pools}?include=dex&include_composition=true` | Token balances on both sides of each pool: the reserves for every pool we don't read on-chain | 60 s |
+| `search/pools?query=…&network=solana&include=base_token,quote_token` | Symbol search: every token matching the name, summed over its pools and ranked by 24h volume so copycats sink | 10 min |
 | `/api/v3/simple/token_price/solana?contract_addresses=…` | Current price of SOL, USDC, USDT, PUMP, JUP, JitoSOL, USD1: converts pool reserves to dollars | 30 s |
 | `networks/solana/tokens/{mint}/info` | Mint/freeze authority, honeypot check, developer holdings | 6 h |
 | `networks/solana/tokens/{mint}/top_holders?holders=40` | Holder concentration (labelled pools excluded) and "you're a top holder" | 30 min |

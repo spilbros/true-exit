@@ -1,6 +1,6 @@
 import "./style.css";
-import { ApiError, SOLANA_ADDRESS, api } from "./api";
-import { esc } from "./format";
+import { ApiError, SOLANA_ADDRESS, api, type SearchHit } from "./api";
+import { esc, short, usd } from "./format";
 import { renderBlink } from "./views/blink";
 import { renderHome } from "./views/home";
 import { renderMethodology } from "./views/methodology";
@@ -24,10 +24,11 @@ export function searchForm(opts: { large?: boolean; value?: string } = {}): stri
   return `<form data-search class="flex w-full gap-2" novalidate>
     <label class="sr-only" for="q">Solana wallet or token address</label>
     <input id="q" name="q" class="input min-w-0 flex-1 ${size}" autocomplete="off" spellcheck="false"
-      placeholder="Wallet or token address" value="${esc(opts.value ?? "")}" />
+      placeholder="Wallet, token address or symbol" value="${esc(opts.value ?? "")}" />
     <button class="btn btn-primary ${opts.large ? "px-6 text-base" : "px-4 text-sm"}" type="submit">Check</button>
   </form>
-  <p data-search-error class="mt-2 hidden text-sm loss" role="alert"></p>`;
+  <p data-search-error class="mt-2 hidden text-sm loss" role="alert"></p>
+  <div data-search-hits class="mt-2 hidden"></div>`;
 }
 
 function bindSearch(scope: HTMLElement): void {
@@ -35,6 +36,7 @@ function bindSearch(scope: HTMLElement): void {
     const input = form.querySelector<HTMLInputElement>("input")!;
     const button = form.querySelector<HTMLButtonElement>("button")!;
     const error = form.parentElement!.querySelector<HTMLElement>("[data-search-error]")!;
+    const hits = form.parentElement!.querySelector<HTMLElement>("[data-search-hits]")!;
     const fail = (msg: string) => {
       error.textContent = msg;
       error.classList.remove("hidden");
@@ -42,6 +44,7 @@ function bindSearch(scope: HTMLElement): void {
     };
     input.addEventListener("input", () => {
       error.classList.add("hidden");
+      hits.classList.add("hidden");
       input.removeAttribute("aria-invalid");
     });
     form.addEventListener("submit", async (e) => {
@@ -49,15 +52,21 @@ function bindSearch(scope: HTMLElement): void {
       const q = input.value.trim();
       if (!q) return fail("Paste a Solana wallet or token address.");
       if (/^0x[0-9a-fA-F]+$/.test(q)) return fail("That's an Ethereum/EVM address. TrueExit works with Solana addresses only.");
-      if (!SOLANA_ADDRESS.test(q))
-        return fail(
-          /^[A-Za-z0-9$]{1,12}$/.test(q)
-            ? "Paste the token's mint address (from Solscan or Jupiter). Symbols aren't unique on Solana, so we don't search by them."
-            : "That isn't a Solana address. It should be 32–44 letters and digits.",
-        );
+      const isSymbol = !SOLANA_ADDRESS.test(q) && /^\$?[A-Za-z0-9][A-Za-z0-9 ._-]{1,39}$/.test(q);
+      if (!SOLANA_ADDRESS.test(q) && !isSymbol)
+        return fail("That isn't a Solana address. It should be 32–44 letters and digits.");
       button.setAttribute("aria-busy", "true");
-      button.textContent = "Checking…";
+      button.textContent = isSymbol ? "Searching…" : "Checking…";
       try {
+        if (isSymbol) {
+          const r = await api.search(q.replace(/^\$/, ""));
+          showHits(hits, r.hits, q);
+          if (!r.hits.length)
+            fail(`No Solana token named "${q}" trades on a DEX CoinGecko tracks. Paste its mint address instead.`);
+          button.removeAttribute("aria-busy");
+          button.textContent = "Check";
+          return;
+        }
         const r = await api.resolve(q);
         if (r.kind === "program") throw new ApiError(422, "This is a Solana program address, not a personal wallet. Paste a wallet or a token mint.");
         navigate(r.kind === "token" ? `/token/${q}` : `/wallet/${q}`);
@@ -68,6 +77,26 @@ function bindSearch(scope: HTMLElement): void {
       }
     });
   });
+}
+
+function showHits(el: HTMLElement, list: SearchHit[], q: string): void {
+  if (!list.length) {
+    el.classList.add("hidden");
+    return;
+  }
+  const rows = list
+    .map(
+      (h) => `<li><a href="/token/${h.mint}" data-nav class="flex items-baseline justify-between gap-4 rounded px-3 py-2 hover:bg-paper-3">
+        <span class="min-w-0 truncate"><span class="font-medium text-ink">${esc(h.symbol)}</span>
+          <span class="text-ink-2">${esc(h.name)}</span> <span class="num text-xs text-muted">${short(h.mint)}</span></span>
+        <span class="whitespace-nowrap num text-xs text-muted">${usd(h.volume_24h_usd, { compact: true })} traded 24h · ${usd(h.liquidity_usd, { compact: true })} in pools</span>
+      </a></li>`,
+    )
+    .join("");
+  el.innerHTML = `<div class="panel p-2 text-sm">
+    <p class="px-3 pb-1 pt-1 text-xs text-muted">Tokens matching "${esc(q)}", most traded first. Anyone can mint a token with the same name, so check the address.</p>
+    <ul>${rows}</ul></div>`;
+  el.classList.remove("hidden");
 }
 
 function shell(content: string, withSearch: boolean): string {

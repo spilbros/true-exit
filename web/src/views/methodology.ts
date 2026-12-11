@@ -21,6 +21,7 @@ const SOURCES: [string, string, string][] = [
   ["CoinGecko", "/onchain/networks/solana/tokens/{mint}/top_holders", "Top-40 holders for concentration, excluding labelled pools"],
   ["CoinGecko", "/onchain/networks/solana/pools/{pool}/liquidity_events", "Liquidity pulled from PumpSwap pools in the last 7 days"],
   ["CoinGecko", "/onchain/wallets/{wallet}/balances", "What a wallet holds"],
+  ["CoinGecko", "/onchain/search/pools", "Symbol search: every matching token, ranked by 24h volume so copycats sink"],
   ["Jupiter", "lite-api /swap/v1/quote", "A live quote for the same sell: the reference every estimate is checked against"],
   ["Solana RPC", "getMultipleAccounts (pool + vault accounts)", "Live reserves of Raydium AMM v4, Raydium CPMM and PumpSwap pools, their fees (pool and AmmConfig accounts) and PumpSwap's virtual reserves; fee, active liquidity and price of Orca Whirlpool and Raydium CLMM pools; Meteora DLMM fees. These pools also set the reference price"],
   ["Solana RPC", "getAccountInfo (Token-2022 mint)", "Transfer fees some tokens charge on every move, folded into the exit"],

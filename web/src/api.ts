@@ -177,6 +177,19 @@ export interface Resolved {
   symbol: string | null;
 }
 
+export interface SearchHit {
+  mint: string;
+  symbol: string;
+  name: string;
+  liquidity_usd: number;
+  volume_24h_usd: number;
+  pools: number;
+}
+export interface SearchResults {
+  query: string;
+  hits: SearchHit[];
+}
+
 export interface Example {
   wallet: string;
   scenario: "stuck" | "blocked" | "liquid" | null;
@@ -273,6 +286,7 @@ export const api = {
   accuracy: (signal?: AbortSignal) => get<Accuracy>("/api/accuracy", signal),
   examples: () => get<Examples>("/api/examples"),
   resolve: (address: string) => get<Resolved>(`/api/resolve/${encodeURIComponent(address)}`),
+  search: (q: string) => get<SearchResults>(`/api/search?q=${encodeURIComponent(q)}`),
   portfolio: (wallet: string) => get<PortfolioReport>(`/api/portfolio/${encodeURIComponent(wallet)}`),
   check: (mint: string, usd: number, signal?: AbortSignal) =>
     get<TradeCheckReport>(`/api/token/${encodeURIComponent(mint)}/check?usd=${usd}`, signal),
