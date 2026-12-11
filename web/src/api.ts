@@ -169,7 +169,7 @@ export interface SellQuote {
 }
 export interface Resolved {
   address: string;
-  kind: "token" | "wallet";
+  kind: "token" | "wallet" | "program";
   symbol: string | null;
 }
 
@@ -208,6 +208,18 @@ export interface AccuracyRow {
   error_pct: number | null;
   in_range: boolean | null;
 }
+export interface AccuracyMajor {
+  mint: string;
+  symbol: string;
+  size_usd: number;
+  confidence: string;
+  model_usd: number;
+  low_usd: number;
+  high_usd: number;
+  jupiter_usd: number | null;
+  error_pct: number | null;
+  in_range: boolean;
+}
 export interface Accuracy {
   created: string;
   method: { sizes_usd: number[]; tuning?: string };
@@ -219,6 +231,7 @@ export interface Accuracy {
   by_liquidity?: (AccuracyStats & { liquidity: string; tokens: number })[];
   histogram: { lo: number | null; hi: number | null; n: number }[];
   rows: AccuracyRow[];
+  majors?: AccuracyMajor[];
 }
 
 export class ApiError extends Error {

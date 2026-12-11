@@ -79,6 +79,9 @@ def health() -> dict:
     }
 
 
+PROGRAM_ADDRESS = "This is a Solana program address, not a personal wallet. Paste a wallet or a token mint."
+
+
 def _check_address(address: str) -> None:
     if not SOLANA_ADDRESS.match(address):
         raise HTTPException(422, "Not a valid Solana address.")
@@ -106,7 +109,7 @@ async def _run(label: str, fn, *args):
 async def resolve(address: str = Path(description="Solana wallet or token mint address")) -> Resolved:
     """Tell a token mint from a wallet, so one input box can take either."""
     _check_address(address)
-    return await _run(f"resolve {address}", lambda cg, _jup, **_: token_service.resolve(cg, address))
+    return await _run(f"resolve {address}", lambda cg, _jup, rpc=None, **_: token_service.resolve(cg, address, rpc))
 
 
 @app.get("/api/token/{mint}/check", response_model=TradeCheckReport)
@@ -139,6 +142,8 @@ async def token_sell(
 @app.get("/api/portfolio/{wallet}", response_model=PortfolioReport)
 async def portfolio(wallet: str = Path(description="Solana wallet address")) -> PortfolioReport:
     _check_address(wallet)
+    if await _run(f"program {wallet}", lambda _cg, _jup, rpc=None, **_: rpc.is_program(wallet)):
+        raise HTTPException(422, PROGRAM_ADDRESS)
     report = await _run(f"portfolio {wallet}", build_report, wallet)
     m = report.meta
     log.info(

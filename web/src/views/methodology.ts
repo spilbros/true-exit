@@ -1,7 +1,7 @@
-import { ApiError, api, type Accuracy, type AccuracyRow, type AccuracyStats } from "../api";
+import { ApiError, api, type Accuracy, type AccuracyMajor, type AccuracyRow, type AccuracyStats } from "../api";
 import { esc, signedPct, pct, usd } from "../format";
 
-const sizeLabel = (v: number) => (v >= 1000 ? `$${v / 1000}K` : `$${v}`);
+const sizeLabel = (v: number) => (v >= 1e6 ? `$${v / 1e6}M` : v >= 1000 ? `$${v / 1000}K` : `$${v}`);
 
 const SOLSCAN_TOKEN = "https://solscan.io/token/";
 
@@ -119,6 +119,7 @@ function renderAccuracy(box: HTMLElement, a: Accuracy): void {
     ${table("Confidence", a.by_confidence.map((r) => [r.confidence, r]))}
     <p class="mt-2 text-sm text-muted">High confidence means the sell goes almost entirely through classic pools we read on-chain, where the formula is exact. Medium misses mostly on the safe side: concentrated pools hold more depth near the price than we can see, so Jupiter pays more than our top end. Low confidence means missing inputs (no recent trades, or a sell larger than the reported liquidity). Its range is ±25% or wider, so it rarely misses, but the point estimate is weak.</p>
     ${misses(a)}
+    ${majors(a)}
     <p class="mt-6 text-sm text-muted">
       Every scored sell is in <a class="link" href="/api/accuracy" target="_blank" rel="noopener">the raw data (JSON)</a>.
       Error = model ÷ Jupiter − 1: positive means we promised more than Jupiter pays.
@@ -244,6 +245,39 @@ function misses(a: Accuracy): string {
         )
         .join("")}</tbody></table></div>
     <p class="mt-2 text-xs text-muted">✕ Jupiter was outside the range we showed. "Jupiter ≈ $0": Jupiter found no route that pays for the token while its pools show real liquidity; in the product this shows up as a flagged Jupiter check.</p>`;
+}
+
+function majors(a: Accuracy): string {
+  const rows = a.majors ?? [];
+  if (!rows.length) return "";
+  const sizes = [...new Set(rows.map((r) => r.size_usd))].sort((x, y) => x - y);
+  const tokens = [...new Map(rows.map((r) => [r.mint, r.symbol])).entries()];
+  const scored = rows.filter((r) => r.error_pct != null);
+  const inRange = scored.filter((r) => r.in_range).length;
+  const cell = (r: AccuracyMajor | undefined) => {
+    if (!r) return `<td class="num py-2.5 pr-4 text-right text-muted">—</td>`;
+    if (r.error_pct == null) return `<td class="num py-2.5 pr-4 text-right text-muted" title="No Jupiter quote">n/a</td>`;
+    const tip = `We said ${usd(r.model_usd)} (${usd(r.low_usd)}–${usd(r.high_usd)}), Jupiter paid ${usd(r.jupiter_usd!)}`;
+    return `<td class="num whitespace-nowrap py-2.5 pr-4 text-right ${r.in_range ? "text-ink-2" : "loss"}" title="${esc(tip)}">${signedPct(r.error_pct, 2)}${r.in_range ? "" : " ✕"}</td>`;
+  };
+  return `
+    <h3 class="mt-10 font-semibold">Majors and stablecoins</h3>
+    <p class="mt-1 text-sm text-muted">Measured in the same run at much larger sizes and kept out of every number above, so deep tokens can't flatter the sample.
+      Jupiter was inside our range on <span class="num text-ink-2">${inRange} of ${scored.length}</span> sells. Hover a cell for the dollar figures.</p>
+    <div class="mt-3 overflow-x-auto"><table class="w-full min-w-[32rem] text-sm">
+      <thead><tr class="border-b border-rule-2 text-left">
+        <th scope="col" class="label py-2 pr-4 font-normal">Token</th>
+        ${sizes.map((s) => `<th scope="col" class="label py-2 pr-4 text-right font-normal">Sell ${sizeLabel(s)}</th>`).join("")}
+      </tr></thead>
+      <tbody>${tokens
+        .map(
+          ([mint, sym]) => `<tr class="border-b border-rule">
+          <th scope="row" class="py-2.5 pr-4 text-left font-normal"><a class="link" href="${SOLSCAN_TOKEN}${esc(mint)}" target="_blank" rel="noopener">${esc(sym)}</a></th>
+          ${sizes.map((s) => cell(rows.find((r) => r.mint === mint && r.size_usd === s))).join("")}
+        </tr>`,
+        )
+        .join("")}</tbody></table></div>
+    <p class="mt-2 text-xs text-muted">Error = model ÷ Jupiter − 1. ✕ Jupiter was outside the range we showed. USDC is quoted into USDT.</p>`;
 }
 
 function step(n: number, title: string, body: string): string {

@@ -258,6 +258,17 @@ class SolanaRPC:
         except (httpx.HTTPError, KeyError, TypeError, ValueError):
             return None
 
+    async def is_program(self, address: str) -> bool | None:
+        """True for executable accounts (programs like the System or Token program), None if the RPC failed."""
+        try:
+            async def fetch():
+                value = (await self._call("getAccountInfo", [address, {"encoding": "base64", "dataSlice": {"offset": 0, "length": 0}}]) or {}).get("value")
+                return {"executable": bool((value or {}).get("executable"))}
+            hit = await self._cached(f"rpc:exec:{address}", TTL_MINT, fetch)
+            return bool(hit["executable"])
+        except (httpx.HTTPError, KeyError, TypeError, ValueError):
+            return None
+
     async def _multiple(self, addresses: list[str], encoding: str) -> list[dict | None]:
         out: list[dict | None] = []
         for i in range(0, len(addresses), 100):  # RPC limit per call

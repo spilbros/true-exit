@@ -131,11 +131,13 @@ def _meta(cg: CoinGeckoClient, jup: JupiterClient, started: float, now: datetime
     )
 
 
-async def resolve(cg: CoinGeckoClient, address: str, **_: object) -> Resolved:
-    """Is the address a token CoinGecko knows, or (otherwise) a wallet?"""
+async def resolve(cg: CoinGeckoClient, address: str, rpc: SolanaRPC | None = None, **_: object) -> Resolved:
+    """Is the address a token CoinGecko knows, a program, or (otherwise) a wallet?"""
     try:
         t = await token_attrs(cg, address)
     except TokenNotFound:
+        if rpc is not None and await rpc.is_program(address):
+            return Resolved(address=address, kind="program")
         return Resolved(address=address, kind="wallet")
     return Resolved(address=address, kind="token", symbol=t.get("symbol"))
 

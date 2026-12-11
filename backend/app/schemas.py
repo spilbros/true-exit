@@ -203,7 +203,7 @@ class SellQuote(BaseModel):
 
 class Resolved(BaseModel):
     address: str
-    kind: Literal["token", "wallet"]
+    kind: Literal["token", "wallet", "program"]
     symbol: str | None = None
 
 

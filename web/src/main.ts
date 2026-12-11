@@ -59,6 +59,7 @@ function bindSearch(scope: HTMLElement): void {
       button.textContent = "Checking…";
       try {
         const r = await api.resolve(q);
+        if (r.kind === "program") throw new ApiError(422, "This is a Solana program address, not a personal wallet. Paste a wallet or a token mint.");
         navigate(r.kind === "token" ? `/token/${q}` : `/wallet/${q}`);
       } catch (err) {
         fail(err instanceof ApiError ? err.message : "Something went wrong. Try again.");
@@ -112,12 +113,21 @@ function render(): void {
     root.innerHTML = shell(`<div data-view></div>`, true);
     cleanup = renderMethodology(root.querySelector<HTMLElement>("[data-view]")!);
     document.title = "Methodology & accuracy · TrueExit";
-  } else {
+  } else if (/^\/(index\.html)?$/.test(path)) {
     root.innerHTML = shell(`<div data-view></div>`, false);
-    const view = root.querySelector<HTMLElement>("[data-view]")!;
-    renderHome(view);
+    renderHome(root.querySelector<HTMLElement>("[data-view]")!);
     document.title = "TrueExit · What you'd actually get";
     if (path !== "/") history.replaceState(null, "", "/");
+  } else {
+    const what = /^\/(wallet|token|blink)\//.test(path)
+      ? "That isn't a valid Solana address. Addresses are 32–44 letters and digits, without 0, O, I or l."
+      : "There's no page at this address.";
+    root.innerHTML = shell(
+      `<div class="py-16"><p class="label">Not found</p><h1 class="mt-3 font-display text-3xl font-semibold">${what}</h1>
+        <p class="mt-4 text-ink-2">Paste a wallet or token address above, or <a class="link" href="/" data-nav>start from the examples</a>.</p></div>`,
+      true,
+    );
+    document.title = "Not found · TrueExit";
   }
   bindSearch(root);
   window.scrollTo(0, 0);
