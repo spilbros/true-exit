@@ -15,6 +15,7 @@ from app.core.pools import (
     BuiltPool,
     CONSTANT_PRODUCT_DEXES,
     build_pools,
+    cap_by_via_depth,
     exit_pool_addresses,
     exit_side,
     onchain_price_usd,
@@ -72,7 +73,7 @@ async def load_token_liquidity(
     # Live constant-product pools are where the price is actually made; CoinGecko's
     # price can trail them by a few percent, which the exit would inherit.
     built = reconcile_prices(built, live_price or market_price_usd)
-    built = await with_via_liquidity(cg, built)
+    built = cap_by_via_depth(await with_via_liquidity(cg, built))
     return TokenLiquidity(with_transfer_fee(built, fee), volume, fee, "onchain" if live_price else "coingecko")
 
 

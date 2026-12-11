@@ -246,6 +246,38 @@ def with_quote_prices(pools: list[BuiltPool], prices: dict[str, float]) -> list[
     ]
 
 
+# Below this much of the pair token's liquidity outside the pool, the second hop has
+# nowhere to go and the pool is dropped.
+MIN_VIA_OUTSIDE_USD = 100.0
+
+
+def cap_by_via_depth(pools: list[BuiltPool]) -> list[BuiltPool]:
+    """Limit pools paired with an unchecked thin token by where that token can be sold.
+
+    The second hop isn't modelled, so such a pool could look like it pays out its whole
+    quote side. But that quote is a token whose own liquidity may sit mostly in this very
+    pool (ai16z -> si16z: $1,359 total, zero volume; Jupiter ignores it). The pair token's
+    liquidity outside this pool is treated as a virtual 50/50 second pool: the first pool
+    is scaled down (same price, less depth) so its quote side is at most half of that,
+    and dropped when there is almost nothing outside.
+    """
+    out = []
+    for b in pools:
+        if not b.unknown_via or b.via_liquidity_usd is None:
+            out.append(b)
+            continue
+        quote_usd = b.pool.quote_reserve * b.pool.quote_price_usd
+        outside = b.via_liquidity_usd - quote_usd
+        if outside < MIN_VIA_OUTSIDE_USD:
+            continue
+        k = min(1.0, outside / 2 / quote_usd) if quote_usd > 0 else 1.0
+        if k < 1.0:
+            b = replace(b, pool=replace(b.pool, token_reserve=b.pool.token_reserve * k,
+                                        quote_reserve=b.pool.quote_reserve * k))
+        out.append(b)
+    return out
+
+
 def onchain_price_usd(pools: list[BuiltPool]) -> float | None:
     """Liquidity-weighted spot price across pools read on-chain, or None if there are none."""
     # Weighted by live depth (quote side x 2), not CoinGecko's possibly stale liquidity figure.

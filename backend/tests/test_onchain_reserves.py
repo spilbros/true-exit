@@ -1,6 +1,7 @@
 """On-chain constant-product reserves: account parsing and how they replace CoinGecko's snapshot."""
 
 import struct
+from dataclasses import replace
 
 from app.clients.solana_rpc import PUMPSWAP, RAYDIUM_AMM_V4, Reserves, b58encode, parse_pool_account
 from app.core.exit_model import Pool
@@ -78,3 +79,35 @@ def test_pumpswap_graduate_without_suffix_gets_tiered_fee():
     assert b.pool.fee == 0.0125 and b.fee_source == "pumpswap tier"
     live = {"pp": Reserves(MINT, SOL, 300_000_000, 40.0, None, PUMPSWAP, False)}
     assert with_onchain_reserves([snap], live, MINT)[0].pool.fee == 0.003
+
+
+def test_parse_raydium_cpmm_and_config():
+    from app.clients.solana_rpc import RAYDIUM_CPMM, parse_cpmm_config
+    d = bytearray(637)
+    d[8:40], d[72:104], d[104:136], d[168:200], d[200:232] = key(9), key(1), key(2), key(3), key(4)
+    struct.pack_into("<QQQQ", d, 341, 10, 20, 30, 40)  # protocol 0/1, fund 0/1
+    d[390] = 1
+    struct.pack_into("<QQ", d, 397, 5, 6)  # creator fees 0/1
+    lay = parse_pool_account(RAYDIUM_CPMM, bytes(d))
+    assert (lay.base_vault, lay.quote_vault, lay.base_mint, lay.quote_mint) == tuple(b58encode(key(i)) for i in (1, 2, 3, 4))
+    assert (lay.base_pending, lay.quote_pending) == (10 + 30 + 5, 20 + 40 + 6)
+    assert lay.fee_config == b58encode(key(9)) and lay.creator_fee_enabled
+    cfg = bytearray(236)
+    struct.pack_into("<Q", cfg, 12, 2500)  # 0.25%
+    struct.pack_into("<Q", cfg, 108, 500)  # creator 0.05%
+    assert parse_cpmm_config(bytes(cfg), False) == 0.0025
+    assert parse_cpmm_config(bytes(cfg), True) == 0.003
+
+
+def test_thin_pair_token_caps_or_drops_the_pool():
+    from app.core.pools import cap_by_via_depth
+    thin = "si16z" + "1" * 38
+    def via_pool(via_liq):
+        b = BuiltPool(Pool("p", "raydium", 1_000_000, 10.0, 100.0, 0.0025, False), "on-chain", thin)
+        return replace(b, via_liquidity_usd=via_liq)  # quote side worth $1,000
+    assert cap_by_via_depth([via_pool(1_050)]) == []  # only $50 outside: nowhere to sell
+    capped = cap_by_via_depth([via_pool(1_400)])[0]  # $400 outside -> quote side capped at $200
+    assert abs(capped.pool.quote_reserve * 100 - 200) < 1e-6
+    assert abs(capped.spot_price_usd - via_pool(1_400).spot_price_usd) < 1e-12
+    deep = via_pool(900_000)  # under LIQUID_VIA_USD, but plenty outside: untouched
+    assert cap_by_via_depth([deep])[0].pool.quote_reserve == 10.0

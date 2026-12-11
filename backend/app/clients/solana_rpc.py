@@ -2,7 +2,7 @@
 
 - The Token-2022 transfer fee of a mint. A token with a transfer fee keeps a share
   of every transfer, so a seller's pool receives less than they send.
-- Live reserves of constant-product pools (Raydium AMM v4, PumpSwap), read from
+- Live reserves of constant-product pools (Raydium AMM v4 and CPMM, PumpSwap), read from
   their vault accounts. With x*y=k these give Jupiter's quote for a single-pool
   route to the last digit (MAX, NAI: 10 Dec 2026), while CoinGecko's price for the
   same tokens ran 2.5-3.8% high.
@@ -26,6 +26,8 @@ TTL_RESERVES = 15  # a pool moves with every trade; a few seconds keeps one repo
 
 RAYDIUM_AMM_V4 = "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8"
 PUMPSWAP = "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA"
+RAYDIUM_CPMM = "CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C"
+CPMM_FEE_DENOMINATOR = 1_000_000
 _B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
 
@@ -50,6 +52,20 @@ class PoolLayout:
     base_pending: int = 0  # raw units in the vault that are not liquidity (negative: virtual liquidity)
     quote_pending: int = 0
     pump_canonical: bool = False  # PumpSwap pool with a coin creator: a pump.fun graduate, tiered fees
+    fee_config: str | None = None  # account holding the fee rate (Raydium CPMM AmmConfig)
+    creator_fee_enabled: bool = False
+
+
+def parse_cpmm_config(data: bytes, creator_fee_enabled: bool) -> float | None:
+    """Swap fee of a Raydium CPMM AmmConfig: trade_fee_rate (u64 at 12), plus
+    creator_fee_rate (u64 at 108) when the pool charges it; rates are per 1,000,000.
+    (raydium-io/raydium-cp-swap states/config.rs; curve/calculator.rs swap_base_input.)"""
+    if len(data) < 116:
+        return None
+    rate = struct.unpack_from("<Q", data, 12)[0]
+    if creator_fee_enabled:
+        rate += struct.unpack_from("<Q", data, 108)[0]
+    return rate / CPMM_FEE_DENOMINATOR
 
 
 def parse_pool_account(owner: str, data: bytes) -> PoolLayout | None:
@@ -60,6 +76,10 @@ def parse_pool_account(owner: str, data: bytes) -> PoolLayout | None:
     PumpSwap (Anchor `Pool`): 8-byte discriminator, bump u8, index u16, creator, then
     base mint 43, quote mint 75, LP mint 107, base vault 139, quote vault 171,
     virtual quote reserves (i128) 245 (pump-fun/pump-public-docs idl/pump_amm.json).
+    Raydium CPMM (Anchor `PoolState`, raydium-cp-swap states/pool.rs): amm_config 8,
+    vault0 72, vault1 104, mint0 168, mint1 200, then protocol/fund fees per token
+    (u64) at 341/349 and 357/365, enable_creator_fee 390, creator fees 397/405. The
+    swap curve runs on vault minus all three fee buckets (vault_amount_without_fee).
     """
     key = lambda o: b58encode(data[o:o + 32])
     u64 = lambda o: struct.unpack_from("<Q", data, o)[0]
@@ -74,6 +94,11 @@ def parse_pool_account(owner: str, data: bytes) -> PoolLayout | None:
         canonical = len(data) >= 243 and any(data[211:243])  # coin_creator set
         return PoolLayout(owner, key(43), key(75), key(139), key(171), quote_pending=-virtual,
                           pump_canonical=canonical)
+    if owner == RAYDIUM_CPMM and len(data) >= 413:
+        return PoolLayout(owner, key(168), key(200), key(72), key(104),
+                          base_pending=u64(341) + u64(357) + u64(397),
+                          quote_pending=u64(349) + u64(365) + u64(405),
+                          fee_config=key(8), creator_fee_enabled=bool(data[390]))
     return None
 
 
@@ -196,9 +221,15 @@ class SolanaRPC:
                 if not layouts:
                     return {}
                 vaults = [v for lay in layouts.values() for v in (lay.base_vault, lay.quote_vault)]
-                parsed = await self._multiple(vaults, "jsonParsed")
+                configs = sorted({lay.fee_config for lay in layouts.values() if lay.fee_config})
+                # Fee configs ride along: jsonParsed falls back to base64 for program accounts.
+                parsed = await self._multiple(vaults + configs, "jsonParsed")
+                config_data: dict[str, bytes] = {}
+                for c, acc in zip(configs, parsed[len(vaults):]):
+                    if acc and isinstance(acc.get("data"), list):
+                        config_data[c] = base64.b64decode(acc["data"][0])
                 amounts: dict[str, tuple[int, int]] = {}
-                for v, acc in zip(vaults, parsed):
+                for v, acc in zip(vaults, parsed[:len(vaults)]):
                     info = (((acc or {}).get("data") or {}).get("parsed") or {}).get("info") if acc else None
                     ta = (info or {}).get("tokenAmount") or {}
                     if "amount" in ta:
@@ -210,10 +241,13 @@ class SolanaRPC:
                     (b_raw, b_dec), (q_raw, q_dec) = amounts[lay.base_vault], amounts[lay.quote_vault]
                     base = max(b_raw - lay.base_pending, 0) / 10 ** b_dec
                     quote = max(q_raw - lay.quote_pending, 0) / 10 ** q_dec
+                    fee = lay.fee
+                    if lay.fee_config:
+                        fee = parse_cpmm_config(config_data.get(lay.fee_config, b""), lay.creator_fee_enabled)
                     if base > 0 and quote > 0:
-                        out[addr] = [lay.base_mint, lay.quote_mint, base, quote, lay.fee, lay.program, lay.pump_canonical]
+                        out[addr] = [lay.base_mint, lay.quote_mint, base, quote, fee, lay.program, lay.pump_canonical]
                 return out
-            raw = await self._cached("rpc:reserves:v2:" + ",".join(sorted(pools)), TTL_RESERVES, fetch)
+            raw = await self._cached("rpc:reserves:v3:" + ",".join(sorted(pools)), TTL_RESERVES, fetch)
             return {a: Reserves(*v) for a, v in (raw or {}).items()}
         except (httpx.HTTPError, KeyError, TypeError, ValueError, struct.error):
             return {}
