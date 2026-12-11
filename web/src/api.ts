@@ -213,6 +213,7 @@ export interface AccuracyMajor {
   symbol: string;
   size_usd: number;
   confidence: string;
+  liquidity_usd?: number;
   model_usd: number;
   low_usd: number;
   high_usd: number;

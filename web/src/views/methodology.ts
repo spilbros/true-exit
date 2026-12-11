@@ -251,13 +251,13 @@ function majors(a: Accuracy): string {
   const rows = a.majors ?? [];
   if (!rows.length) return "";
   const sizes = [...new Set(rows.map((r) => r.size_usd))].sort((x, y) => x - y);
-  const tokens = [...new Map(rows.map((r) => [r.mint, r.symbol])).entries()];
+  const tokens = [...new Map(rows.map((r) => [r.mint, r])).values()];
   const scored = rows.filter((r) => r.error_pct != null);
   const inRange = scored.filter((r) => r.in_range).length;
   const cell = (r: AccuracyMajor | undefined) => {
     if (!r) return `<td class="num py-2.5 pr-4 text-right text-muted">—</td>`;
     if (r.error_pct == null) return `<td class="num py-2.5 pr-4 text-right text-muted" title="No Jupiter quote">n/a</td>`;
-    const tip = `We said ${usd(r.model_usd)} (${usd(r.low_usd)}–${usd(r.high_usd)}), Jupiter paid ${usd(r.jupiter_usd!)}`;
+    const tip = `We said ${usd(r.model_usd)} (${usd(r.low_usd)}–${usd(r.high_usd)}, ${r.confidence} confidence), Jupiter paid ${usd(r.jupiter_usd!)}`;
     return `<td class="num whitespace-nowrap py-2.5 pr-4 text-right ${r.in_range ? "text-ink-2" : "loss"}" title="${esc(tip)}">${signedPct(r.error_pct, 2)}${r.in_range ? "" : " ✕"}</td>`;
   };
   return `
@@ -267,17 +267,21 @@ function majors(a: Accuracy): string {
     <div class="mt-3 overflow-x-auto"><table class="w-full min-w-[32rem] text-sm">
       <thead><tr class="border-b border-rule-2 text-left">
         <th scope="col" class="label py-2 pr-4 font-normal">Token</th>
+        <th scope="col" class="label py-2 pr-4 text-right font-normal">Liquidity</th>
         ${sizes.map((s) => `<th scope="col" class="label py-2 pr-4 text-right font-normal">Sell ${sizeLabel(s)}</th>`).join("")}
       </tr></thead>
       <tbody>${tokens
         .map(
-          ([mint, sym]) => `<tr class="border-b border-rule">
-          <th scope="row" class="py-2.5 pr-4 text-left font-normal"><a class="link" href="${SOLSCAN_TOKEN}${esc(mint)}" target="_blank" rel="noopener">${esc(sym)}</a></th>
-          ${sizes.map((s) => cell(rows.find((r) => r.mint === mint && r.size_usd === s))).join("")}
+          (t) => `<tr class="border-b border-rule">
+          <th scope="row" class="py-2.5 pr-4 text-left font-normal"><a class="link" href="${SOLSCAN_TOKEN}${esc(t.mint)}" target="_blank" rel="noopener">${esc(t.symbol)}</a></th>
+          <td class="num py-2.5 pr-4 text-right text-muted">${t.liquidity_usd != null ? usd(t.liquidity_usd, { compact: true }) : "—"}</td>
+          ${sizes.map((s) => cell(rows.find((r) => r.mint === t.mint && r.size_usd === s))).join("")}
         </tr>`,
         )
         .join("")}</tbody></table></div>
-    <p class="mt-2 text-xs text-muted">Error = model ÷ Jupiter − 1. ✕ Jupiter was outside the range we showed. USDC is quoted into USDT.</p>`;
+    <p class="mt-2 text-xs text-muted">Error = model ÷ Jupiter − 1. ✕ Jupiter was outside the range we showed. n/a: Jupiter returned no quote. USDC is quoted into USDT.
+      Liquidity is the total across the pools we can see. Every miss is a $1M sell. For BONK, PYTH and JTO that is larger than all their pools combined: we mark it low confidence, but the model still finds more depth than Jupiter pays for. RAY at $1M lands 2% past our range.
+      In the product, a live Jupiter quote outside our range widens the range to include it, so these gaps would not be shown as they are here.</p>`;
 }
 
 function step(n: number, title: string, body: string): string {

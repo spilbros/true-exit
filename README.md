@@ -27,18 +27,20 @@ Built for the [CoinGecko x Superteam hackathon](https://superteam.fun/earn/listi
 
 ## How accurate is it
 
-`scripts/accuracy.py` samples tokens from CoinGecko's top-volume and trending Solana pools, sells $20, $100, $1k, $5k and $20k of each through the model, and asks Jupiter for a live quote on the same amount seconds later. The latest published run (11 Dec 2026, 94 tokens, 413 scored sells) uses different tokens from the run the error bands were tuned on. The sample is drawn in turn from thin (under $50K), mid and deep pools:
+`scripts/accuracy.py` samples tokens from CoinGecko's top-volume and trending Solana pools, sells $20, $100, $1k, $5k and $20k of each through the model, and asks Jupiter for a live quote on the same amount seconds later. The latest published run (11 Dec 2026, 90 tokens, 393 scored sells) uses different tokens from the run the error bands were tuned on. The sample is drawn in turn from thin (under $50K), mid and deep pools:
 
 | | Jupiter inside our range | Median error |
 |---|---|---|
-| All sells | 97% | 0.16% |
-| $20k sells | 94% | 0.65% |
-| Tokens under $50K liquidity | 94% | 0.27% |
-| Tokens over $500K liquidity | 100% | 0.09% |
-| Constant-product pools (read on-chain) | 98% | 0.09% |
-| Concentrated pools | 97% | 0.24% |
+| All sells | 97% | 0.30% |
+| $20k sells | 94% | 0.63% |
+| Tokens under $50K liquidity | 93% | 0.51% |
+| Tokens over $500K liquidity | 100% | 0.17% |
+| Constant-product pools (read on-chain) | 98% | 0.27% |
+| Concentrated pools | 96% | 0.23% |
 
-Median range width is 3.4%. On 10 Dec, before on-chain reads, the median error was 0.52%: CoinGecko's pool snapshots valued SOL up to 3.7% too high, and concentrated pools were guessed from their balances with default fees. Reading Raydium (AMM v4, CPMM) and PumpSwap vaults fixed the first; reading Orca Whirlpool and Raydium CLMM active liquidity and fees fixed the second (concentrated pools: 0.84% -> 0.24%). For MAX, x·y=k on the Raydium vaults gives 43.4437 SOL, the same as Jupiter's quote to the last digit.
+Majors and stablecoins (SOL, USDC, USDT, JUP, RAY, WIF, BONK, PYTH, JTO) are measured separately at $1k, $20k, $100k and $1M and kept out of the numbers above: Jupiter was inside our range on 31 of 35 sells, SOL within 0.15% even at $1M. All four misses are $1M sells: BONK, PYTH and JTO have $0.4–0.7M of total liquidity, so the sell is larger than every pool combined (low confidence); RAY $1M is 4.7% above Jupiter, just past our range.
+
+Median range width is 3.5%. On 10 Dec, before on-chain reads, the median error was 0.52%: CoinGecko's pool snapshots valued SOL up to 3.7% too high, and concentrated pools were guessed from their balances with default fees. Reading Raydium (AMM v4, CPMM) and PumpSwap vaults fixed the first; reading Orca Whirlpool and Raydium CLMM active liquidity and fees fixed the second (concentrated pools: 0.84% -> 0.24%). For MAX, x·y=k on the Raydium vaults gives 43.4437 SOL, the same as Jupiter's quote to the last digit.
 
 Breakdown by pool type and confidence, the largest misses, and every row: [methodology page](https://trueexit.bucovskij.xyz/methodology), raw data in [`backend/app/accuracy/latest.json`](backend/app/accuracy/latest.json).
 

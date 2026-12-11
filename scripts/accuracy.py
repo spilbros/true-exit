@@ -435,7 +435,7 @@ def build_summary(run: dict) -> dict:
         # Majors and stablecoins: their own table, larger sizes, not in the stats above.
         "majors": [
             {"mint": r["mint"], "symbol": r["symbol"], "size_usd": r["size_usd"], "confidence": r["confidence"],
-             "model_usd": round(r["model_usd"], 4), "low_usd": round(r["low_usd"], 4),
+             "liquidity_usd": round(r["exit_liquidity_usd"]), "model_usd": round(r["model_usd"], 4), "low_usd": round(r["low_usd"], 4),
              "high_usd": round(r["high_usd"], 4), "jupiter_usd": r["jup_usd"],
              "error_pct": round((r["model_usd"] / r["jup_usd"] - 1) * 100, 3) if r["jup_usd"] else None,
              "in_range": bool(r["jup_usd"]) and r["low_usd"] <= r["jup_usd"] <= r["high_usd"]}
