@@ -170,11 +170,14 @@ def transaction_response(transaction: str, message: str, next_href: str) -> dict
             "links": {"next": {"type": "post", "href": next_href}}}
 
 
-def completed_action(base_url: str, mint: str, symbol: str, signature: str, status: str = "confirmed") -> dict:
-    """Shown after the swap: its on-chain status, where to see it, and the exit check for what was bought."""
+def completed_action(
+    base_url: str, mint: str, symbol: str, signature: str, status: str = "confirmed", side: str = "buy"
+) -> dict:
+    """Shown after the swap: its on-chain status, where to see it, and the exit check for the token."""
+    done, nothing = ("Bought", "nothing was bought") if side == "buy" else ("Sold", "nothing was sold")
     title, said = {
-        "confirmed": (f"Bought {symbol}", "Swap confirmed on Solana"),
-        "failed": (f"The {symbol} swap failed", "The swap failed on-chain (often slippage); nothing was bought, only the network fee was paid"),
+        "confirmed": (f"{done} {symbol}", "Swap confirmed on Solana"),
+        "failed": (f"The {symbol} swap failed", f"The swap failed on-chain (often slippage); {nothing}, only the network fee was paid"),
         "pending": (f"{symbol} swap sent", "Sent, but not confirmed yet; check its status"),
     }[status]
     return {
@@ -186,6 +189,36 @@ def completed_action(base_url: str, mint: str, symbol: str, signature: str, stat
             f"What it costs to get back out, at any size: {base_url}/token/{mint} . {DISCLAIMER}"
         ),
         "label": "Done",
+    }
+
+
+SELL_PARTS = (25, 50, 100)
+
+
+def sell_intro_action(
+    base_url: str, mint: str, symbol: str, price_usd: float | None, liquidity_usd: float, safe_usd: float | None
+) -> dict:
+    """GET: sell your position, the max-safe size first. Sizes are resolved against the
+    signer's balance on POST, since the blink doesn't know the wallet until then."""
+    href = f"/api/actions/sell/{mint}"
+    safe_line = (
+        f"Right now the largest sell that loses at most {SAFE_BUDGET_PCT:g}% to price impact and fees is about "
+        f"{_usd(safe_usd)}; Sell max safe sells that much of your {symbol}, or all of it if you hold less."
+        if safe_usd else f"No sell of {symbol} stays within {SAFE_BUDGET_PCT:g}% right now: every size moves the price more than that."
+    )
+    actions = [{"type": "transaction", "label": f"Sell max safe (≤{SAFE_BUDGET_PCT:g}% loss)", "href": f"{href}?part=safe"}] if safe_usd else []
+    actions += [{"type": "transaction", "label": "Sell all" if p == 100 else f"Sell {p}%", "href": f"{href}?part={p}"} for p in SELL_PARTS]
+    return {
+        "type": "action",
+        "icon": base_url + ICON_PATH,
+        "title": f"Sell {symbol} without overpaying the pool",
+        "description": (
+            f"{symbol} trades at {_price(price_usd)} with {_usd(liquidity_usd)} of liquidity to sell into. {safe_line} "
+            f"Every button shows the exact amount and what you'd get before your wallet signs. Proceeds arrive as USDC. "
+            f"Full exit report: {base_url}/token/{mint} . {DISCLAIMER}"
+        ),
+        "label": "Sell",
+        "links": {"actions": actions},
     }
 
 

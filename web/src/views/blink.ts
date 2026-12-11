@@ -31,31 +31,50 @@ function linkify(text: string): string {
  * Renders TrueExit's own blink from its Action API, the way a blink client would.
  * Only same-origin action URLs are fetched.
  */
-export function renderBlink(view: HTMLElement, mint: string): () => void {
-  const ctrl = new AbortController();
-  const actionPath = `/api/actions/token/${mint}`;
-  const actionUrl = `${location.origin}${actionPath}`;
-  view.innerHTML = `
-  <div class="grid grid-cols-[minmax(0,1fr)] gap-12 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:gap-16">
-    <div data-card class="panel overflow-hidden"><div class="skeleton aspect-square rounded-none"></div><div class="space-y-3 p-5"><div class="skeleton h-6 w-3/4"></div><div class="skeleton h-16"></div></div></div>
-    <div class="min-w-0 max-w-xl">
-      <p class="label">Solana Blink</p>
-      <h1 class="mt-3 font-display text-3xl font-semibold">Check before you buy, anywhere a link goes</h1>
-      <p class="mt-4 text-ink-2">
+const COPY = {
+  buy: {
+    title: "Check before you buy, anywhere a link goes",
+    body: `<p class="mt-4 text-ink-2">
         A <em>blink</em> is a link that Solana wallets and apps open as a card with buttons. This one runs the pre-trade check
         in place: pick a size, see what you'd get back. Only then does it offer the buy, with the round-trip cost on the button.
       </p>
       <p class="mt-4 text-ink-2">
         The buy is a Jupiter swap from SOL that your own wallet (Phantom, Solflare, Backpack) shows and signs; TrueExit never sees a key.
         It is withheld when the token can trap you: freeze authority, a honeypot flag, or no route back out.
+      </p>`,
+  },
+  sell: {
+    title: "Sell without overpaying the pool",
+    body: `<p class="mt-4 text-ink-2">
+        A <em>blink</em> is a link that Solana wallets and apps open as a card with buttons. This one sells a position you hold,
+        starting with the largest size that loses at most 3% to price impact and fees right now. Sell that, wait for traders to
+        refill the pools, sell again: that's the exit plan from your wallet report, one signature at a time.
       </p>
+      <p class="mt-4 text-ink-2">
+        Each sell is a Jupiter swap into USDC that your own wallet (Phantom, Solflare, Backpack) shows and signs, with the amount and
+        what you'd get in the prompt; TrueExit never sees a key.
+      </p>`,
+  },
+};
+
+export function renderBlink(view: HTMLElement, mint: string, kind: "buy" | "sell" = "buy"): () => void {
+  const ctrl = new AbortController();
+  const actionPath = kind === "sell" ? `/api/actions/sell/${mint}` : `/api/actions/token/${mint}`;
+  const actionUrl = `${location.origin}${actionPath}`;
+  view.innerHTML = `
+  <div class="grid grid-cols-[minmax(0,1fr)] gap-12 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:gap-16">
+    <div data-card class="panel overflow-hidden"><div class="skeleton aspect-square rounded-none"></div><div class="space-y-3 p-5"><div class="skeleton h-6 w-3/4"></div><div class="skeleton h-16"></div></div></div>
+    <div class="min-w-0 max-w-xl">
+      <p class="label">Solana Blink</p>
+      <h1 class="mt-3 font-display text-3xl font-semibold">${COPY[kind].title}</h1>
+      ${COPY[kind].body}
       <p class="mt-4 text-ink-2">The card on this page is drawn from the same Action API a wallet would call.</p>
       <dl class="mt-8 space-y-4 text-sm">
         <div><dt class="label">Action URL</dt>
           <dd class="mt-1 flex gap-2"><code class="num min-w-0 flex-1 truncate rounded-[var(--radius-ctl)] border border-rule bg-paper-2 px-3 py-2 text-ink-2">${esc(actionUrl)}</code>
           <button type="button" class="btn btn-ghost px-3 py-2 text-sm" data-copy="${esc(`solana-action:${actionUrl}`)}">Copy</button></dd></div>
-        <div><dt class="label">Or share the token page</dt>
-          <dd class="mt-1 text-ink-2"><span class="num [overflow-wrap:anywhere]">/token/${esc(mint)}</span> maps to this action through <a class="link" href="/actions.json" target="_blank" rel="noopener">actions.json</a>, so clients that read it unfurl the page link into the card.</dd></div>
+        ${kind === "buy" ? `<div><dt class="label">Or share the token page</dt>
+          <dd class="mt-1 text-ink-2"><span class="num [overflow-wrap:anywhere]">/token/${esc(mint)}</span> maps to this action through <a class="link" href="/actions.json" target="_blank" rel="noopener">actions.json</a>, so clients that read it unfurl the page link into the card.</dd></div>` : ""}
       </dl>
       <p class="mt-8 text-xs text-muted">Estimates, not financial advice.</p>
     </div>
@@ -88,6 +107,7 @@ export function renderBlink(view: HTMLElement, mint: string): () => void {
 function draw(card: HTMLElement, a: Action, signal: AbortSignal): void {
   const actions = a.type === "completed" ? [] : (a.links?.actions ?? [{ type: "post", label: a.label, href: "" }]);
   const buttons = actions.filter((x) => !x.parameters?.length);
+  const firstTx = buttons.findIndex((x) => x.type === "transaction");
   const inputs = actions.filter((x) => x.parameters?.length);
   card.innerHTML = `
     <img src="${esc(a.icon)}" alt="" class="aspect-square w-full border-b border-rule object-cover" />
@@ -99,7 +119,7 @@ function draw(card: HTMLElement, a: Action, signal: AbortSignal): void {
       <div class="mt-4 flex flex-wrap gap-2">${buttons
         .map(
           (x, i) =>
-            `<button type="button" class="btn ${x.type === "transaction" ? "btn-primary basis-full" : "btn-ghost num"} flex-1 px-3 py-2 text-sm" data-i="${i}">${esc(x.label)}${x.type === "external-link" ? " ↗" : ""}</button>`,
+            `<button type="button" class="btn ${i === firstTx ? "btn-primary basis-full" : "btn-ghost num"} flex-1 px-3 py-2 text-sm" data-i="${i}">${esc(x.label)}${x.type === "external-link" ? " ↗" : ""}</button>`,
         )
         .join("")}</div>
       ${inputs
@@ -112,7 +132,7 @@ function draw(card: HTMLElement, a: Action, signal: AbortSignal): void {
         .join("")}
       <p class="mt-3 hidden text-sm text-ink-2" data-status aria-live="polite"></p>
       <p class="mt-3 hidden text-sm loss" data-err role="alert"></p>
-      ${a.type === "completed" ? "" : `<p class="mt-3 text-xs text-muted">${connected ? `Wallet ${esc(connected.wallet.name)} · ${esc(connected.account.address.slice(0, 4))}…${esc(connected.account.address.slice(-4))}` : "A buy asks your wallet to connect and sign."}</p>`}
+      ${a.type === "completed" ? "" : `<p class="mt-3 text-xs text-muted">${connected ? `Wallet ${esc(connected.wallet.name)} · ${esc(connected.account.address.slice(0, 4))}…${esc(connected.account.address.slice(-4))}` : "Buying or selling asks your wallet to connect and sign."}</p>`}
     </div>`;
 
   const err = card.querySelector<HTMLElement>("[data-err]")!;
@@ -130,7 +150,7 @@ function draw(card: HTMLElement, a: Action, signal: AbortSignal): void {
   const buy = async (href: string) => {
     if (!connected) {
       const wallet = solanaWallets()[0];
-      if (!wallet) throw new Error("No Solana wallet found in this browser. Install Phantom, Solflare or Backpack to sign the buy.");
+      if (!wallet) throw new Error("No Solana wallet found in this browser. Install Phantom, Solflare or Backpack to sign.");
       say(`Connecting ${wallet.name}…`);
       connected = await connect(wallet);
     }

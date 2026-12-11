@@ -24,6 +24,7 @@ from app.config import coingecko_api_key, data_dir, examples_refresh_hours, publ
 from app.schemas import Examples, PortfolioReport, Resolved, SearchResults, SellQuote, TradeCheckReport
 from app.services import demo_finder
 from app.services.buy import BuyError, build_buy, confirm
+from app.services.sell import build_sell, sell_setup
 from app.services import search as search_service
 from app.services.stats import Stats
 from app.services import token as token_service
@@ -288,8 +289,45 @@ async def blink_buy(request: Request, mint: str, usd: float = Query(...)) -> Res
         return _action_error(e.status_code, str(e.detail))
 
 
+@app.get("/api/actions/sell/{mint}")
+async def blink_sell_intro(request: Request, mint: str) -> Response:
+    """Sell blink: max-safe and share-of-position buttons for whoever opens it."""
+    if not SOLANA_ADDRESS.match(mint):
+        return _action_error(422, "Not a valid Solana token address.")
+    try:
+        s = await _run(f"sell intro {mint}", sell_setup, mint)
+    except HTTPException as e:
+        return _action_error(e.status_code, str(e.detail))
+    return JSONResponse(blink.sell_intro_action(_base_url(request), mint, s.symbol, s.price_usd, s.liquidity_usd, s.safe_usd))
+
+
+@app.post("/api/actions/sell/{mint}")
+async def blink_sell(request: Request, mint: str, part: str = Query(..., pattern="^(safe|25|50|100)$")) -> Response:
+    """Transaction action: an unsigned token -> USDC Jupiter swap of the signer's own balance."""
+    if not SOLANA_ADDRESS.match(mint):
+        return _action_error(422, "Not a valid Solana token address.")
+    account = await _account(request)
+    if account is None:
+        return _action_error(400, "Connect a wallet: the request needs the seller's account.")
+    try:
+        return JSONResponse(await _run(f"sell {mint}", build_sell, mint, part, account))
+    except BuyError as e:
+        return _action_error(422, str(e))
+    except HTTPException as e:
+        return _action_error(e.status_code, str(e.detail))
+
+
+@app.post("/api/actions/sold/{mint}")
+async def blink_sold(request: Request, mint: str, sym: str = Query("token", max_length=12)) -> Response:
+    return await _completed(request, mint, sym, "sell")
+
+
 @app.post("/api/actions/bought/{mint}")
 async def blink_bought(request: Request, mint: str, sym: str = Query("token", max_length=12)) -> Response:
+    return await _completed(request, mint, sym, "buy")
+
+
+async def _completed(request: Request, mint: str, sym: str, side: str) -> Response:
     """Chained after the swap confirms: the client posts {account, signature}."""
     try:
         body = await request.json()
@@ -300,9 +338,9 @@ async def blink_bought(request: Request, mint: str, sym: str = Query("token", ma
         return _action_error(422, "Missing or invalid transaction signature.")
     async with SolanaRPC(solana_rpc_url()) as rpc:
         status = await confirm(rpc, sig)
-    log.info("blink bought %s: %s %s", mint, sig, status)
+    log.info("blink %s %s: %s %s", side, mint, sig, status)
     symbol = "".join(ch for ch in sym if ch.isalnum()) or "token"
-    return JSONResponse(blink.completed_action(_base_url(request), mint, symbol, sig, status))
+    return JSONResponse(blink.completed_action(_base_url(request), mint, symbol, sig, status, side=side))
 
 
 @app.post("/api/actions/open/{mint}")

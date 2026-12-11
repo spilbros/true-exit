@@ -127,7 +127,7 @@ function render(): void {
   const path = location.pathname;
   const wallet = path.match(/^\/wallet\/([1-9A-HJ-NP-Za-km-z]{32,44})\/?$/);
   const token = path.match(/^\/token\/([1-9A-HJ-NP-Za-km-z]{32,44})\/?$/);
-  const blink = path.match(/^\/blink\/([1-9A-HJ-NP-Za-km-z]{32,44})\/?$/);
+  const blink = path.match(/^\/blink\/(sell\/)?([1-9A-HJ-NP-Za-km-z]{32,44})\/?$/);
 
   if (wallet || token) {
     root.innerHTML = shell(`<div data-view></div>`, true);
@@ -136,7 +136,7 @@ function render(): void {
     document.title = wallet ? "Wallet exit report · TrueExit" : "Pre-trade check · TrueExit";
   } else if (blink) {
     root.innerHTML = shell(`<div data-view></div>`, true);
-    cleanup = renderBlink(root.querySelector<HTMLElement>("[data-view]")!, blink[1]);
+    cleanup = renderBlink(root.querySelector<HTMLElement>("[data-view]")!, blink[2], blink[1] ? "sell" : "buy");
     document.title = "Blink · TrueExit";
   } else if (/^\/methodology\/?$/.test(path)) {
     root.innerHTML = shell(`<div data-view></div>`, true);

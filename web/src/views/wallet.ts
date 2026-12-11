@@ -303,6 +303,7 @@ function detail(h: Holding): string {
       <div class="h-56 sm:h-64"><canvas aria-label="How much you lose by sell size for ${esc(h.symbol)}" role="img"></canvas></div>
       <div class="flex flex-wrap items-center gap-3">
         <a class="btn btn-primary px-4 py-2 text-sm" href="${jupiterSwapUrl("sell", h.mint)}" target="_blank" rel="noopener">Sell on Jupiter ↗</a>
+        ${h.status === "analysed" ? `<a class="btn btn-ghost px-4 py-2 text-sm" href="/blink/sell/${esc(h.mint)}" data-nav title="Sell the largest size that loses at most 3% right now, signed in your own wallet">Sell max safe</a>` : ""}
         <span class="text-xs text-muted" data-swap-hint></span>
       </div>
       <p class="text-xs text-faint">Sliding shows our estimate instantly; the Jupiter quote for the same size follows a moment later.</p>
@@ -321,7 +322,7 @@ function detail(h: Holding): string {
           )
           .join("")}</tbody></table>
       </div>
-      ${h.status === "analysed" && !h.likely_spam && e.plan ? planCard(e.plan) : ""}
+      ${h.status === "analysed" && !h.likely_spam && e.plan ? planCard(e.plan, h.mint) : ""}
       <div>
         <h3 class="label">Full exit: our estimate vs Jupiter</h3>
         <p class="mt-2 text-sm"><span class="num text-ink">${usd(h.receive_usd)}</span> <span class="text-muted">(${rangeText(h.receive_low_usd, h.receive_high_usd)})</span> ${confidenceChip(e.confidence, e.confidence_reasons)}</p>
@@ -341,7 +342,7 @@ function detail(h: Holding): string {
 }
 
 /** Selling in pieces that each stay within the budget, paced by the token's daily volume. */
-function planCard(p: ExitPlan): string {
+function planCard(p: ExitPlan, mint: string): string {
   const pace =
     p.days != null && p.daily_usd != null
       ? ` Keeping each day under 10% of its 24h trading (<span class="num">${usd(p.daily_usd)}</span>), that's about <span class="num text-ink">${p.days} ${p.days === 1 ? "day" : "days"}</span>.`
@@ -350,6 +351,7 @@ function planCard(p: ExitPlan): string {
     <h3 class="label">Exit plan at ≤${pct(p.budget_pct, 0)} per sell</h3>
     <p class="mt-2 text-sm text-ink-2"><span class="num text-ink">${p.sells}</span> sells of about <span class="num">${usd(p.chunk_usd)}</span>.${pace}</p>
     <p class="mt-2 text-sm text-ink-2">Selling it all now loses <span class="num loss">${usd(p.now_loss_usd)}</span>; the plan, about <span class="num text-ink">${usd(p.loss_usd)}</span>.</p>
+    <p class="mt-2 text-sm"><a class="link" href="/blink/sell/${esc(mint)}" data-nav>Sell the first piece from your wallet →</a></p>
     <p class="mt-2 text-xs text-muted">Assumes traders refill the pools between your sells, which isn't guaranteed, and the price can move meanwhile. An estimate, not advice.</p>
   </div>`;
 }

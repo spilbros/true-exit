@@ -179,3 +179,40 @@ def test_confirm_polls_until_confirmed_failed_or_timeout():
     assert run([None, {"confirmationStatus": "processed", "err": None}, {"confirmationStatus": "confirmed", "err": None}]) == "confirmed"
     assert run([{"confirmationStatus": "confirmed", "err": {"InstructionError": [2, {"Custom": 6001}]}}]) == "failed"
     assert run([], t=0.05) == "pending"
+
+
+def test_sell_amount_caps_the_safe_size_at_the_balance():
+    from app.services.sell import sell_amount
+
+    assert sell_amount("safe", 5_000_000, 6, 2.5) == 2_500_000
+    assert sell_amount("safe", 1_000_000, 6, 2.5) == 1_000_000
+    assert sell_amount("25", 1_000_001, 6, 0) == 250_000
+    assert sell_amount("100", 7, 0, 0) == 7
+
+
+def test_sell_intro_leads_with_max_safe_and_drops_it_when_nothing_fits():
+    a = blink.sell_intro_action("https://x", MINT, "PUNCH", 0.0123, 250_000, 1_234.0)
+    labels = [x["label"] for x in a["links"]["actions"]]
+    assert labels == ["Sell max safe (≤3% loss)", "Sell 25%", "Sell 50%", "Sell all"]
+    assert all(x["type"] == "transaction" for x in a["links"]["actions"])
+    assert "$1,234" in a["description"]
+    none = blink.sell_intro_action("https://x", MINT, "PUNCH", 0.0123, 900, None)
+    assert [x["label"] for x in none["links"]["actions"]][0] == "Sell 25%"
+
+
+def test_sell_route_validates_part_and_account_and_chains_to_sold(monkeypatch, tmp_path):
+    tx = blink.transaction_response("AQAB", "Sell", f"/api/actions/sold/{MINT}?sym=PUNCH")
+    from app import main
+
+    async def confirmed(rpc, sig):
+        return "confirmed"
+
+    monkeypatch.setattr(main, "confirm", confirmed)
+    with client(monkeypatch, tmp_path, tx) as c:
+        ok = c.post(f"/api/actions/sell/{MINT}?part=safe", json={"account": MINT})
+        no_acc = c.post(f"/api/actions/sell/{MINT}?part=50", json={})
+        bad_part = c.post(f"/api/actions/sell/{MINT}?part=33", json={"account": MINT})
+        done = c.post(f"/api/actions/sold/{MINT}?sym=PUNCH", json={"account": MINT, "signature": "5" * 87})
+    assert ok.json()["links"]["next"]["href"].startswith("/api/actions/sold/")
+    assert no_acc.status_code == 400 and bad_part.status_code == 422
+    assert done.json()["title"] == "Sold PUNCH"

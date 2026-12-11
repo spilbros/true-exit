@@ -266,6 +266,23 @@ class SolanaRPC:
         except (httpx.HTTPError, KeyError, TypeError, ValueError):
             return None
 
+    async def token_balance(self, owner: str, mint: str) -> tuple[int, int] | None:
+        """(raw amount, decimals) of `mint` held by `owner` across its token accounts (SPL and
+        Token-2022), uncached; (0, 0) if none, None if the RPC failed."""
+        try:
+            res = await self._call(
+                "getTokenAccountsByOwner",
+                [owner, {"mint": mint}, {"encoding": "jsonParsed", "commitment": "confirmed"}],
+            )
+            raw, decimals = 0, 0
+            for acc in (res or {}).get("value") or []:
+                amt = acc["account"]["data"]["parsed"]["info"]["tokenAmount"]
+                raw += int(amt["amount"])
+                decimals = int(amt["decimals"])
+            return raw, decimals
+        except (httpx.HTTPError, KeyError, TypeError, ValueError):
+            return None
+
     async def signature_status(self, signature: str) -> dict | None:
         """{"confirmationStatus", "err"} for a transaction signature; None if unknown yet or the RPC failed."""
         try:
