@@ -30,6 +30,30 @@ def _round_trip(sell_pools: list, buy_pools: list, price: float, usd: float) -> 
     return tokens, buy.output_usd, sell.output_usd, buy, sell
 
 
+def max_safe_buy(sell_pools: list, buy_pools: list, price: float, budget_pct: float) -> float:
+    """Largest USD buy whose round trip (in now, out later at today's price and
+    liquidity) loses at most `budget_pct` percent. 0 when even a tiny one costs more,
+    e.g. two 1% pool fees against a 1% budget.
+
+    The round-trip loss grows with size (both legs move further along their curves),
+    so we bisect on the USD amount.
+    """
+    def rt(usd: float) -> float:
+        return loss_pct(usd, 1.0, _round_trip(sell_pools, buy_pools, price, usd)[2])
+
+    depth = sum(p.quote_reserve * p.quote_price_usd for p in sell_pools)
+    if depth <= 0 or rt(min(1.0, depth * 1e-6)) > budget_pct:
+        return 0.0
+    lo, hi = 0.0, depth * 100
+    for _ in range(50):
+        mid = (lo + hi) / 2
+        if rt(mid) <= budget_pct:
+            lo = mid
+        else:
+            hi = mid
+    return lo
+
+
 def curve_sizes_usd(usd: float, points: int = CURVE_POINTS) -> list[float]:
     top = max(usd * 5, 1_000.0)
     step = (math.log(top) - math.log(CURVE_MIN_USD)) / (points - 1)
@@ -79,6 +103,10 @@ def analyse_trade(
         MaxSell(max_loss_pct=p, sell_usd=max_amount_within_loss(sell_pools, price, p) * price, share_of_position=None)
         for p in LOSS_BUDGETS_PCT
     ]
+    max_safe = [
+        MaxSell(max_loss_pct=p, sell_usd=max_safe_buy(sell_pools, buy_pools, price, p), share_of_position=None)
+        for p in LOSS_BUDGETS_PCT
+    ]
     return TradeCheck(
         usd=usd,
         tokens=tokens,
@@ -96,5 +124,6 @@ def analyse_trade(
         confidence_reasons=sorted(set(entry_a.reasons) | set(exit_a.reasons)),
         max_buy=max_buy,
         max_position=max_position,
+        max_safe=max_safe,
         curve=curve,
     )

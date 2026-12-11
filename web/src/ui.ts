@@ -149,3 +149,23 @@ export function priceSource(src: "onchain" | "coingecko"): string {
     ? `<span class="text-fine" title="Read from the token's Raydium / PumpSwap pool accounts on Solana just now, not from a cached feed">· live on-chain</span>`
     : `<span title="CoinGecko market price; this token has no classic pool we can read on-chain">· CoinGecko</span>`;
 }
+
+/** Loss budget for "max safe size", shared by the token and wallet pages and kept across visits. */
+export const SAFE_BUDGETS = [1, 3, 5] as const;
+export type SafeBudget = (typeof SAFE_BUDGETS)[number];
+export const safePref = {
+  get(): SafeBudget {
+    const v = Number(localStorage.getItem("safeBudget"));
+    return (SAFE_BUDGETS as readonly number[]).includes(v) ? (v as SafeBudget) : 3;
+  },
+  set(v: SafeBudget): void {
+    localStorage.setItem("safeBudget", String(v));
+  },
+};
+
+/** 1% / 3% / 5% toggle; the pressed button carries aria-pressed. */
+export function budgetToggle(current: SafeBudget, label: string): string {
+  return `<span class="inline-flex gap-1" role="group" aria-label="${esc(label)}">${SAFE_BUDGETS.map(
+    (b) => `<button type="button" class="btn btn-ghost num px-2.5 py-1 text-xs" data-budget="${b}" aria-pressed="${b === current}">${b}%</button>`,
+  ).join("")}</span>`;
+}

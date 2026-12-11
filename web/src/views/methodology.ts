@@ -273,7 +273,7 @@ function modelSection(): string {
         <p>Concentrated pools are priced with the same formula as a stand-in, capped at the SOL/USDC they actually hold. Pools paired with another token are priced in two steps, through that token. When that token is thin and unchecked, the pool can pay out at most half of the token's liquidity outside the pool, and is dropped if there is almost none: otherwise a pool could "pay" in a token nobody can sell.</p>`)}
       ${step(5, "Split the sell like a router", `<p>A swap router sends each part of your sell to whichever pool pays most for it. We do the same: the sell is split so that every pool used ends at the same marginal price, which is the best total any split can get with these curves. This is the <em>you'd get</em> figure.</p>
         ${formula("loss = 1 − you'd get / (amount × price on screen)")}
-        <p>The same split, run in reverse with a bisection search, gives the largest sell that stays within a 1%, 3% or 5% loss.</p>`)}
+        <p>The same split, run in reverse with a bisection search, gives the largest sell that stays within a 1%, 3% or 5% loss. <em>Max safe size</em> on a token page is the same search over a round trip: the largest buy whose entry plus a later exit, both at today's price and liquidity, loses at most that much in total.</p>`)}
       ${step(6, "Put a range on it", `<p>Each pool adds its own error band, weighted by how much of the sell it takes:</p>
         <ul class="list-disc space-y-1 pl-5 text-sm">
           <li>every pool: −2% / +1.5% for price error between data sources;</li>

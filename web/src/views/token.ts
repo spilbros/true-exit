@@ -2,7 +2,7 @@ import { ApiError, api, type PoolView, type TradeCheckReport } from "../api";
 import { SizeChart } from "../chart";
 import { cents, esc, pct, price, short, signedPct, tokens, usd } from "../format";
 import type { Cleanup } from "../main";
-import { checkGrid, confidenceChip, errorBox, flagList, jupiterSwapUrl, metaLine, poolTable, priceSource, rangeChip, rangeText, skeleton } from "../ui";
+import { checkGrid, confidenceChip, errorBox, flagList, jupiterSwapUrl, metaLine, poolTable, priceSource, rangeChip, rangeText, safePref, skeleton, type SafeBudget, budgetToggle } from "../ui";
 
 const PRESETS = [100, 500, 1_000, 5_000];
 const DEFAULT_USD = 500;
@@ -16,6 +16,7 @@ export function renderToken(view: HTMLElement, mint: string): Cleanup {
 
   view.innerHTML = `
     <div data-head><p class="label">Token ${esc(short(mint))}</p><div class="mt-4 space-y-3">${skeleton(["h-10 w-64", "w-80"])}</div></div>
+    <div data-safe></div>
     <form class="mt-10 flex flex-wrap items-end gap-3" data-size novalidate>
       <div>
         <label class="label" for="usd">If you buy</label>
@@ -36,6 +37,7 @@ export function renderToken(view: HTMLElement, mint: string): Cleanup {
     <div data-body class="mt-10"></div>`;
 
   const head = view.querySelector<HTMLElement>("[data-head]")!;
+  const safeBox = view.querySelector<HTMLElement>("[data-safe]")!;
   const body = view.querySelector<HTMLElement>("[data-body]")!;
   const input = view.querySelector<HTMLInputElement>("#usd")!;
   const sizeError = view.querySelector<HTMLElement>("[data-size-error]")!;
@@ -54,6 +56,10 @@ export function renderToken(view: HTMLElement, mint: string): Cleanup {
     try {
       const r = await api.check(mint, amount, ctl.signal);
       head.innerHTML = header(r);
+      renderSafe(safeBox, r, (size) => {
+        input.value = String(Math.floor(size));
+        submit();
+      });
       chart?.destroy();
       chart = null;
       body.innerHTML = result(r);
@@ -125,6 +131,47 @@ export function renderToken(view: HTMLElement, mint: string): Cleanup {
   };
 }
 
+/** The headline answer: the largest buy you can get back out of within the loss budget. */
+function renderSafe(box: HTMLElement, r: TradeCheckReport, use: (size: number) => void): void {
+  const c = r.check;
+  if (!c || !c.max_safe.length) {
+    box.innerHTML = "";
+    return;
+  }
+  const draw = () => {
+    const budget = safePref.get();
+    const size = c.max_safe.find((m) => m.max_loss_pct === budget)?.sell_usd ?? 0;
+    const cheapest = c.curve.length ? c.curve[0].round_trip_pct : null;
+    const reachable = size >= 10; // the curve starts at $10; below that the answer is "fees eat the budget"
+    box.innerHTML = `
+    <section class="mt-10" aria-labelledby="safe-title">
+      <p id="safe-title" class="label">Max safe size</p>
+      <div class="mt-2 flex flex-wrap items-end gap-x-8 gap-y-3">
+        <p class="num text-figure font-medium text-ink">${reachable ? usd(size) : "—"}</p>
+        <p class="max-w-md pb-2 text-2xl font-medium sm:text-3xl">${
+          reachable
+            ? `is the most you can buy and still get back out for under <span class="num">${budget}%</span> in total.`
+            : `Not even a $10 buy gets in and out for under <span class="num">${budget}%</span>${cheapest != null ? `: the cheapest round trip here costs <span class="num">${pct(cheapest)}</span>, mostly pool fees` : ""}.`
+        }</p>
+      </div>
+      <div class="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted">
+        <span class="flex items-center gap-2">Loss budget, in and out ${budgetToggle(budget, "Loss budget for max safe size")}</span>
+        ${reachable ? `<button type="button" class="link" data-safe-use>Check ${usd(size)} below</button>` : ""}
+      </div>
+      <p class="mt-2 max-w-2xl text-xs text-faint">At today's liquidity and price: buying moves the price up, selling later moves it back down, and both legs pay pool fees. Price changes in between aren't included.</p>
+    </section>`;
+    box.querySelectorAll<HTMLButtonElement>("[data-budget]").forEach((b) =>
+      b.addEventListener("click", () => {
+        safePref.set(Number(b.dataset.budget) as SafeBudget);
+        draw();
+        box.querySelector<HTMLButtonElement>(`[data-budget="${b.dataset.budget}"]`)?.focus();
+      }),
+    );
+    box.querySelector("[data-safe-use]")?.addEventListener("click", () => use(size));
+  };
+  draw();
+}
+
 function header(r: TradeCheckReport): string {
   const t = r.token;
   return `<p class="label">Token <a class="link num normal-case" href="${esc(t.solscan_url)}" target="_blank" rel="noopener">${esc(short(t.mint))}</a></p>
@@ -147,8 +194,8 @@ function result(r: TradeCheckReport): string {
   return `
   <section class="reveal">
     <div class="flex flex-wrap items-end gap-x-8 gap-y-3">
-      <p class="num text-figure font-medium loss">${pct(c.round_trip_pct, c.round_trip_pct < 10 ? 2 : 1)}</p>
-      <h2 class="max-w-md pb-2 text-2xl font-medium sm:text-3xl">of your <span class="num">${usd(c.usd)}</span> is gone between getting in and getting out.</h2>
+      <p class="num text-5xl font-medium loss sm:text-6xl">${pct(c.round_trip_pct, c.round_trip_pct < 10 ? 2 : 1)}</p>
+      <h2 class="max-w-md pb-1 text-xl font-medium sm:text-2xl">of your <span class="num">${usd(c.usd)}</span> is gone between getting in and getting out.</h2>
     </div>
     <p class="mt-4 max-w-2xl text-sm text-muted">At today's liquidity, before the price moves at all. Buying ${usd(c.usd)} gets you
       <span class="num text-ink-2">${tokens(c.tokens)} ${esc(r.token.symbol)}</span>; selling them straight back returns

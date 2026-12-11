@@ -12,9 +12,9 @@ Built for the [CoinGecko x Superteam hackathon](https://superteam.fun/earn/listi
 
 ## What it does
 
-**Wallet exit report.** Paste a wallet. For every token: what it's worth on paper, what you'd get selling all of it today, and how much you'd lose. Open a row for a sell-size slider, the loss curve, the largest sell that stays within a 1%, 3% or 5% loss, the pools behind the estimate, and risk flags. The headline answers one question: *on paper $42k, you'd actually walk away with $31k*, and which positions are holding you in.
+**Wallet exit report.** Paste a wallet. For every token: what it's worth on paper, what you'd get selling all of it today, and how much you'd lose. Open a row for a sell-size slider, the loss curve, the largest sell that stays within a 1%, 3% or 5% loss, the pools behind the estimate, and risk flags. The headline answers one question: *on paper $42k, you'd actually walk away with $31k*, and which positions are holding you in. A second figure shows how much of the wallet you could sell right now losing at most 1%, 3% or 5%, with the same figure per position.
 
-**Pre-trade check.** Paste a token and a size. See what the buy costs going in, what you'd get back selling straight away (the round trip), and the largest buy and position you could still exit cheaply. Shareable link, and a button to the same trade on Jupiter, which you sign yourself.
+**Pre-trade check.** Paste a token. The headline is the **max safe size**: the largest buy you could still get back out of for under 3% in total (1% and 5% one click away). Then pick a size and see what the buy costs going in, what you'd get back selling straight away (the round trip), and the largest buy and position you could still exit cheaply at each budget. Shareable link, and a button to the same trade on Jupiter, which you sign yourself.
 
 **Solana Blink.** The pre-trade check as a blink: a link that wallets open as a card with buttons. Pick a size and the result appears in the card. Read-only: no wallet connection, no transaction.
 

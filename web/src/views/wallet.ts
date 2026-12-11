@@ -15,6 +15,9 @@ import {
   skeleton,
   priceSource,
   rangeChip,
+  safePref,
+  budgetToggle,
+  type SafeBudget,
 } from "../ui";
 
 const QUOTE_DEBOUNCE_MS = 400;
@@ -31,6 +34,7 @@ export function renderWallet(view: HTMLElement, wallet: string): Cleanup {
       if (!alive) return;
       view.innerHTML = reportView(report);
       bindRows(view, report);
+      bindSafe(view, report);
     } catch (e) {
       if (!alive) return;
       view.innerHTML = errorBox(e instanceof ApiError ? e.message : "Something went wrong loading this wallet.");
@@ -153,16 +157,20 @@ function reportView(r: PortfolioReport): string {
       <p class="num text-figure font-medium text-ink" data-figure>${usd(r.receive_usd)}</p>
       <h1 class="max-w-md pb-2 text-2xl font-medium sm:text-3xl">is what you'd actually get for <span class="num">${usd(r.paper_usd)}</span> on paper.</h1>
     </div>
-    <dl class="mt-10 grid border-y border-rule sm:grid-cols-3">
-      <div class="border-rule py-4 sm:border-r sm:pr-6">
+    <dl class="mt-10 grid border-b border-rule sm:grid-cols-2 sm:gap-x-8 lg:grid-cols-4">
+      <div class="border-t border-rule py-4">
         <dt class="label">You'd lose selling everything</dt>
         <dd class="num mt-1 text-xl loss">−${usd(r.loss_usd)} <span class="text-base">(${pct(r.loss_pct)})</span></dd>
       </div>
-      <div class="border-t border-rule py-4 sm:border-t-0 sm:border-r sm:px-6">
+      <div class="border-t border-rule py-4">
+        <dt class="label flex flex-wrap items-center gap-2" title="For each position, the most you can sell right now losing at most this much to price impact and fees, added up. Cash counts in full; blocked tokens count as zero."><span>Sellable now at ≤<span data-safe-budget>${safePref.get()}</span>% loss</span> ${budgetToggle(safePref.get(), "Loss budget for sellable value")}</dt>
+        <dd class="num mt-1 text-xl text-ink" data-safe-total></dd>
+      </div>
+      <div class="border-t border-rule py-4">
         <dt class="label" title="Our model is exact for constant-product pools and approximate for concentrated-liquidity pools; the range covers the measured error.">Likely range</dt>
         <dd class="num mt-1 text-xl text-ink">${rangeText(r.receive_low_usd, r.receive_high_usd)}</dd>
       </div>
-      <div class="border-t border-rule py-4 sm:border-t-0 sm:pl-6">
+      <div class="border-t border-rule py-4">
         <dt class="label" title="Jupiter's live quote for selling each of these positions in full, summed, next to our estimate for the same positions. Cash and blocked tokens are left out.">Jupiter, same ${analysed.length} ${analysed.length === 1 ? "token" : "tokens"}</dt>
         <dd class="num mt-1 text-xl text-ink">${jupTotal ? `${usd(jupTotal)} <span class="text-base text-muted">vs our ${usd(modelTotal)} (${signedPct(jupDiff)})</span>` : "—"}</dd>
         ${analysed.length ? `<dd class="mt-1 text-sm text-muted">${rangeSummary(analysed)}</dd>` : ""}
@@ -180,8 +188,8 @@ function reportView(r: PortfolioReport): string {
     <h2 class="text-xl font-medium">Every position, sold in full today</h2>
     <p class="mt-1 text-sm text-muted">Open a row to pick a smaller size, see the curve and the pools behind it.</p>
     <div class="mt-5 border-t border-rule" role="list">
-      <div class="label hidden grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))_minmax(0,1.1fr)] gap-4 border-b border-rule px-3 py-2 md:grid">
-        <span>Token</span><span class="text-right">On paper</span><span class="text-right">You'd get</span><span class="text-right">You'd lose</span><span class="text-right">Confidence · flags</span>
+      <div class="label hidden grid-cols-[minmax(0,1.4fr)_repeat(4,minmax(0,1fr))_minmax(0,1.1fr)] gap-4 border-b border-rule px-3 py-2 md:grid">
+        <span>Token</span><span class="text-right">On paper</span><span class="text-right">You'd get</span><span class="text-right">You'd lose</span><span class="text-right" title="The most of this position you can sell right now within the loss budget">Safe to sell (≤<span data-safe-budget>${safePref.get()}</span>%)</span><span class="text-right">Confidence · flags</span>
       </div>
       ${r.holdings.map(row).join("")}
     </div>
@@ -216,8 +224,9 @@ function row(h: Holding): string {
     <span class="num text-right">${usd(h.paper_usd)}</span>
     <span class="num text-right text-ink">${h.status === "error" ? "—" : usd(h.receive_usd)}</span>
     <span class="num text-right ${h.loss_pct >= 2 ? "loss" : "text-muted"}">${h.status === "cash" || h.status === "error" ? "—" : pct(h.loss_pct)}</span>
+    <span class="num hidden text-right text-ink-2 md:block" data-safe-cell="${esc(h.mint)}"></span>
     <span class="col-span-full flex flex-wrap justify-start gap-1.5 md:col-span-1 md:justify-end">${right}</span>`;
-  const grid = "grid grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))] items-center gap-x-4 gap-y-2 px-3 py-3.5 md:grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))_minmax(0,1.1fr)]";
+  const grid = "grid grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))] items-center gap-x-4 gap-y-2 px-3 py-3.5 md:grid-cols-[minmax(0,1.4fr)_repeat(4,minmax(0,1fr))_minmax(0,1.1fr)]";
   if (!expandable) return `<div role="listitem" class="${grid} border-b border-rule">${inner}</div>`;
   return `<div role="listitem" class="border-b border-rule">
     <button class="row ${grid} w-full scroll-mt-4 text-left" data-row="${esc(h.mint)}" aria-expanded="false" aria-controls="panel-${esc(h.mint)}">${inner}</button>
@@ -290,6 +299,40 @@ function sliderReadout(frac: number, amount: number, symbol: string, paper: numb
       <span class="text-ink">you'd get <span class="num font-medium">${usd(get)}</span></span>
       <span class="num loss">−${pct(loss)}</span>
     </p>`;
+}
+
+/** Of this holding, the value sellable now within `budget`% loss; null when we can't tell. */
+function safeUsd(h: Holding, budget: number): number | null {
+  if (h.status === "cash") return h.paper_usd;
+  if (h.status === "jupiter_only" || h.status === "error") return null;
+  if (!h.exit) return 0;
+  const m = h.exit.max_sell.find((x) => x.max_loss_pct === budget);
+  return m ? Math.min(m.sell_usd, h.paper_usd) : null;
+}
+
+/** Fill the sellable tile and column for the current budget, and wire the toggle. */
+function bindSafe(scope: HTMLElement, r: PortfolioReport): void {
+  const draw = () => {
+    const b = safePref.get();
+    let total = 0;
+    for (const h of r.holdings) {
+      const v = safeUsd(h, b);
+      total += v ?? 0;
+      const cell = scope.querySelector<HTMLElement>(`[data-safe-cell="${CSS.escape(h.mint)}"]`);
+      if (cell) cell.innerHTML = v == null ? "—" : v >= h.paper_usd * 0.999 && v > 0 ? `<span class="text-muted">all</span>` : usd(v);
+    }
+    const tile = scope.querySelector<HTMLElement>("[data-safe-total]");
+    if (tile) tile.innerHTML = `${usd(total)} <span class="text-base text-muted">of ${usd(r.paper_usd)}</span>`;
+    scope.querySelectorAll<HTMLElement>("[data-safe-budget]").forEach((el) => (el.textContent = String(b)));
+    scope.querySelectorAll<HTMLButtonElement>("[data-budget]").forEach((btn) => btn.setAttribute("aria-pressed", String(Number(btn.dataset.budget) === b)));
+  };
+  scope.querySelectorAll<HTMLButtonElement>("[data-budget]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      safePref.set(Number(btn.dataset.budget) as SafeBudget);
+      draw();
+    }),
+  );
+  draw();
 }
 
 /** "Inside our range on 5 of 6", naming the tokens where Jupiter landed outside. */

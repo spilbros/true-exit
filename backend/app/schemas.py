@@ -151,6 +151,7 @@ class TradeCheck(BaseModel):
     confidence_reasons: list[str]
     max_buy: list[MaxSell]  # largest buy within an entry loss budget
     max_position: list[MaxSell]  # largest position you can exit within the budget
+    max_safe: list[MaxSell] = []  # largest buy whose round trip (in and out) stays within the budget
     curve: list[RoundTripPoint]
 
 

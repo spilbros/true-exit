@@ -109,6 +109,11 @@
     border-color: var(--color-accent);
     color: var(--color-ink);
   }
+  .btn-ghost[aria-pressed="true"] {
+    border-color: var(--color-accent);
+    background: var(--color-accent-wash);
+    color: var(--color-ink);
+  }
 
   .link {
     color: var(--color-accent);

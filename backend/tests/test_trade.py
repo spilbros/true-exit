@@ -49,3 +49,21 @@ def test_curve_is_monotonic_and_no_pools_gives_none():
     rts = [p.round_trip_pct for p in t.curve]
     assert rts == sorted(rts)
     assert analyse_trade([], 500, has_market_price=True, volume_24h_usd=None) is None
+
+
+def test_max_safe_buy_is_the_size_where_the_round_trip_hits_the_budget():
+    pools = [bp(1_000_000, 100_000)]
+    t = analyse_trade(pools, 1_000, has_market_price=True, volume_24h_usd=1e5)
+    assert t
+    sizes = {m.max_loss_pct: m.sell_usd for m in t.max_safe}
+    assert sizes[1] < sizes[3] < sizes[5]
+    for budget, size in sizes.items():
+        at = analyse_trade(pools, size, has_market_price=True, volume_24h_usd=1e5)
+        assert at.round_trip_pct == pytest.approx(budget, abs=0.01)
+    # Round trip spends a budget on both legs, so it allows less than the exit-only limit.
+    assert sizes[3] < next(m.sell_usd for m in t.max_position if m.max_loss_pct == 3)
+
+
+def test_max_safe_buy_is_zero_when_fees_alone_exceed_the_budget():
+    t = analyse_trade([bp(1_000_000, 100_000, fee=0.01)], 100, has_market_price=True, volume_24h_usd=1e5)
+    assert t and t.max_safe[0].max_loss_pct == 1 and t.max_safe[0].sell_usd == 0.0

@@ -122,6 +122,7 @@ export interface TradeCheck {
   confidence_reasons: string[];
   max_buy: MaxSell[];
   max_position: MaxSell[];
+  max_safe: MaxSell[];
   curve: RoundTripPoint[];
 }
 export interface JupiterRoundTrip {
