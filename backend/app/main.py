@@ -23,6 +23,7 @@ from app.clients.solana_rpc import SolanaRPC
 from app.config import coingecko_api_key, data_dir, examples_refresh_hours, public_base_url, solana_rpc_url
 from app.schemas import Examples, PortfolioReport, Resolved, SellQuote, TradeCheckReport
 from app.services import demo_finder
+from app.services.buy import BuyError, build_buy, confirm
 from app.services import token as token_service
 from app.services.portfolio import build_report
 
@@ -30,6 +31,7 @@ log = logging.getLogger("trueexit")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
 SOLANA_ADDRESS = re.compile(r"^[1-9A-HJ-NP-Za-km-z]{32,44}$")  # base58
+SIGNATURE = re.compile(r"^[1-9A-HJ-NP-Za-km-z]{64,88}$")  # base58 transaction signature
 state: dict = {}
 
 
@@ -236,6 +238,50 @@ async def blink_run(request: Request, mint: str, usd: str = Query(...)) -> Respo
         return report
     log.info("blink %s $%.0f", mint, amount)
     return JSONResponse(blink.post_response(blink.result_action(_base_url(request), report, amount)))
+
+
+async def _account(request: Request) -> str | None:
+    try:
+        body = await request.json()
+    except ValueError:
+        return None
+    account = body.get("account") if isinstance(body, dict) else None
+    return account if isinstance(account, str) and SOLANA_ADDRESS.match(account) else None
+
+
+@app.post("/api/actions/buy/{mint}")
+async def blink_buy(request: Request, mint: str, usd: float = Query(...)) -> Response:
+    """Transaction action: an unsigned SOL -> token Jupiter swap for the wallet in `account` to sign."""
+    if not SOLANA_ADDRESS.match(mint):
+        return _action_error(422, "Not a valid Solana token address.")
+    if not blink.MIN_BUY_USD <= usd <= 100_000:
+        return _action_error(422, f"Buys from ${blink.MIN_BUY_USD:.0f} to $100,000.")
+    account = await _account(request)
+    if account is None:
+        return _action_error(400, "Connect a wallet: the request needs the buyer's account.")
+    try:
+        return JSONResponse(await _run(f"buy {mint}", build_buy, mint, usd, account))
+    except BuyError as e:
+        return _action_error(422, str(e))
+    except HTTPException as e:
+        return _action_error(e.status_code, str(e.detail))
+
+
+@app.post("/api/actions/bought/{mint}")
+async def blink_bought(request: Request, mint: str, sym: str = Query("token", max_length=12)) -> Response:
+    """Chained after the swap confirms: the client posts {account, signature}."""
+    try:
+        body = await request.json()
+    except ValueError:
+        body = {}
+    sig = body.get("signature") if isinstance(body, dict) else None
+    if not SOLANA_ADDRESS.match(mint) or not isinstance(sig, str) or not SIGNATURE.match(sig):
+        return _action_error(422, "Missing or invalid transaction signature.")
+    async with SolanaRPC(solana_rpc_url()) as rpc:
+        status = await confirm(rpc, sig)
+    log.info("blink bought %s: %s %s", mint, sig, status)
+    symbol = "".join(ch for ch in sym if ch.isalnum()) or "token"
+    return JSONResponse(blink.completed_action(_base_url(request), mint, symbol, sig, status))
 
 
 @app.post("/api/actions/open/{mint}")

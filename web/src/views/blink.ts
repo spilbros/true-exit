@@ -1,4 +1,5 @@
 import { esc } from "../format";
+import { type Connected, connect, signAndSend, solanaWallets } from "../solwallet";
 
 /** Minimal Solana Actions types: the subset our blink uses (spec v2, solana-actions/packages/actions-spec). */
 interface LinkedAction {
@@ -8,15 +9,23 @@ interface LinkedAction {
   parameters?: { name: string; label?: string; type?: string; min?: number; required?: boolean }[];
 }
 interface Action {
+  type?: "action" | "completed";
   icon: string;
   title: string;
   description: string;
   label: string;
   links?: { actions: LinkedAction[] };
+  error?: { message: string };
 }
 
-// Our actions never build a transaction, so no wallet is involved; the spec still requires an account.
+// Check buttons only read; the spec still requires an account, so use the connected one or a placeholder.
 const READ_ONLY_ACCOUNT = "11111111111111111111111111111111";
+let connected: Connected | null = null;
+
+/** Escape, then turn bare https URLs from our own action descriptions into links. */
+function linkify(text: string): string {
+  return esc(text).replace(/https:\/\/[^\s<]+[^\s<.,)]/g, (u) => `<a class="link [overflow-wrap:anywhere]" href="${u}" target="_blank" rel="noopener">${u}</a>`);
+}
 
 /**
  * Renders TrueExit's own blink from its Action API, the way a blink client would.
@@ -34,7 +43,11 @@ export function renderBlink(view: HTMLElement, mint: string): () => void {
       <h1 class="mt-3 font-display text-3xl font-semibold">Check before you buy, anywhere a link goes</h1>
       <p class="mt-4 text-ink-2">
         A <em>blink</em> is a link that Solana wallets and apps open as a card with buttons. This one runs the pre-trade check
-        in place: pick a size, see what you'd get back. No wallet connection and no transaction: it only reads.
+        in place: pick a size, see what you'd get back. Only then does it offer the buy, with the round-trip cost on the button.
+      </p>
+      <p class="mt-4 text-ink-2">
+        The buy is a Jupiter swap from SOL that your own wallet (Phantom, Solflare, Backpack) shows and signs; TrueExit never sees a key.
+        It is withheld when the token can trap you: freeze authority, a honeypot flag, or no route back out.
       </p>
       <p class="mt-4 text-ink-2">The card on this page is drawn from the same Action API a wallet would call.</p>
       <dl class="mt-8 space-y-4 text-sm">
@@ -73,7 +86,7 @@ export function renderBlink(view: HTMLElement, mint: string): () => void {
 }
 
 function draw(card: HTMLElement, a: Action, signal: AbortSignal): void {
-  const actions = a.links?.actions ?? [{ type: "post", label: a.label, href: "" }];
+  const actions = a.type === "completed" ? [] : (a.links?.actions ?? [{ type: "post", label: a.label, href: "" }]);
   const buttons = actions.filter((x) => !x.parameters?.length);
   const inputs = actions.filter((x) => x.parameters?.length);
   card.innerHTML = `
@@ -81,9 +94,13 @@ function draw(card: HTMLElement, a: Action, signal: AbortSignal): void {
     <div class="p-5">
       <p class="text-xs text-muted">${esc(location.host)}</p>
       <h2 class="mt-1 font-semibold text-ink">${esc(a.title)}</h2>
-      <p class="mt-2 text-sm text-ink-2">${esc(a.description)}</p>
+      <p class="mt-2 text-sm text-ink-2">${linkify(a.description)}</p>
+      ${a.error ? `<p class="mt-3 rounded-[var(--radius-ctl)] border border-rule bg-paper-2 px-3 py-2 text-sm loss" role="note">${esc(a.error.message)}</p>` : ""}
       <div class="mt-4 flex flex-wrap gap-2">${buttons
-        .map((x, i) => `<button type="button" class="btn ${x.type === "external-link" ? "btn-primary" : "btn-ghost num"} flex-1 px-3 py-2 text-sm" data-i="${i}">${esc(x.label)}${x.type === "external-link" ? " ↗" : ""}</button>`)
+        .map(
+          (x, i) =>
+            `<button type="button" class="btn ${x.type === "transaction" ? "btn-primary basis-full" : "btn-ghost num"} flex-1 px-3 py-2 text-sm" data-i="${i}">${esc(x.label)}${x.type === "external-link" ? " ↗" : ""}</button>`,
+        )
         .join("")}</div>
       ${inputs
         .map(
@@ -93,24 +110,50 @@ function draw(card: HTMLElement, a: Action, signal: AbortSignal): void {
           <button class="btn btn-ghost px-3 py-2 text-sm">${esc(x.label)}</button></form>`,
         )
         .join("")}
+      <p class="mt-3 hidden text-sm text-ink-2" data-status aria-live="polite"></p>
       <p class="mt-3 hidden text-sm loss" data-err role="alert"></p>
+      ${a.type === "completed" ? "" : `<p class="mt-3 text-xs text-muted">${connected ? `Wallet ${esc(connected.wallet.name)} · ${esc(connected.account.address.slice(0, 4))}…${esc(connected.account.address.slice(-4))}` : "A buy asks your wallet to connect and sign."}</p>`}
     </div>`;
 
   const err = card.querySelector<HTMLElement>("[data-err]")!;
+  const status = card.querySelector<HTMLElement>("[data-status]")!;
+  const say = (text: string) => {
+    status.textContent = text;
+    status.classList.toggle("hidden", !text);
+  };
+  const post = async (href: string, body: object) => {
+    const r = await fetch(href, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
+    const json = await r.json();
+    if (!r.ok) throw new Error(json.message ?? "Something went wrong.");
+    return json;
+  };
+  const buy = async (href: string) => {
+    if (!connected) {
+      const wallet = solanaWallets()[0];
+      if (!wallet) throw new Error("No Solana wallet found in this browser. Install Phantom, Solflare or Backpack to sign the buy.");
+      say(`Connecting ${wallet.name}…`);
+      connected = await connect(wallet);
+    }
+    say("Building the swap…");
+    const res = await post(href, { account: connected.account.address, type: "transaction" });
+    say(`Confirm in ${connected.wallet.name}: ${res.message ?? "swap"}`);
+    const signature = await signAndSend(connected, res.transaction);
+    const next = res.links?.next;
+    if (next?.type === "post" && typeof next.href === "string" && next.href.startsWith("/")) {
+      say("Sent. Waiting for Solana to confirm…");
+      draw(card, (await post(next.href, { account: connected.account.address, signature })) as Action, signal);
+    } else {
+      draw(card, { type: "completed", icon: a.icon, title: "Swap sent", label: "Done", description: `https://solscan.io/tx/${signature}` }, signal);
+    }
+  };
   const run = async (x: LinkedAction, values: Record<string, string> = {}, el?: HTMLButtonElement) => {
     const href = x.href.replace(/\{(\w+)\}/g, (_, k) => encodeURIComponent(values[k] ?? ""));
     if (!href.startsWith("/")) return; // same-origin actions only
     err.classList.add("hidden");
     el?.setAttribute("aria-busy", "true");
     try {
-      const r = await fetch(href, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ account: READ_ONLY_ACCOUNT, type: x.type }),
-        signal,
-      });
-      const body = await r.json();
-      if (!r.ok) throw new Error(body.message ?? "Something went wrong.");
+      if (x.type === "transaction") return await buy(href);
+      const body = await post(href, { account: connected?.account.address ?? READ_ONLY_ACCOUNT, type: x.type });
       if (body.type === "external-link" && body.externalLink?.startsWith(location.origin)) {
         window.open(body.externalLink, "_blank", "noopener");
       } else if (body.links?.next?.type === "inline") {
@@ -118,6 +161,7 @@ function draw(card: HTMLElement, a: Action, signal: AbortSignal): void {
       }
     } catch (e) {
       if (signal.aborted) return;
+      say("");
       err.textContent = e instanceof Error ? e.message : "Something went wrong.";
       err.classList.remove("hidden");
     } finally {

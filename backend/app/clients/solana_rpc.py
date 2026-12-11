@@ -258,6 +258,22 @@ class SolanaRPC:
         except (httpx.HTTPError, KeyError, TypeError, ValueError):
             return None
 
+    async def balance(self, address: str) -> int | None:
+        """Lamports held by `address` (uncached), None if the RPC failed."""
+        try:
+            res = await self._call("getBalance", [address, {"commitment": "confirmed"}])
+            return int(res["value"]) if res else None
+        except (httpx.HTTPError, KeyError, TypeError, ValueError):
+            return None
+
+    async def signature_status(self, signature: str) -> dict | None:
+        """{"confirmationStatus", "err"} for a transaction signature; None if unknown yet or the RPC failed."""
+        try:
+            res = await self._call("getSignatureStatuses", [[signature], {"searchTransactionHistory": True}])
+            return ((res or {}).get("value") or [None])[0]
+        except (httpx.HTTPError, KeyError, TypeError, ValueError):
+            return None
+
     async def is_program(self, address: str) -> bool | None:
         """True for executable accounts (programs like the System or Token program), None if the RPC failed."""
         try:

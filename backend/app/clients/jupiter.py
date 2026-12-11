@@ -11,6 +11,7 @@ import asyncio
 import httpx
 
 QUOTE_URL = "https://lite-api.jup.ag/swap/v1/quote"
+SWAP_URL = "https://lite-api.jup.ag/swap/v1/swap"
 USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 USDT = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"
 USDC_DECIMALS = 6  # USDT has 6 too
@@ -34,8 +35,10 @@ class JupiterClient:
     async def __aexit__(self, *exc: object) -> None:
         await self._http.aclose()
 
-    async def _quote(self, input_mint: str, output_mint: str, raw: int) -> tuple[int | None, str | None]:
-        """(outAmount, None) or (None, Jupiter's errorCode / a local reason)."""
+    async def quote(
+        self, input_mint: str, output_mint: str, raw: int, slippage_bps: int = 50
+    ) -> tuple[dict | None, str | None]:
+        """(Jupiter's quote response, None) or (None, Jupiter's errorCode / a local reason)."""
         if raw <= 0:
             return None, "ZERO_AMOUNT"
         async with self._sem:
@@ -43,7 +46,8 @@ class JupiterClient:
             try:
                 r = await self._http.get(
                     QUOTE_URL,
-                    params={"inputMint": input_mint, "outputMint": output_mint, "amount": raw, "slippageBps": 50},
+                    params={"inputMint": input_mint, "outputMint": output_mint, "amount": raw,
+                            "slippageBps": slippage_bps},
                 )
             except httpx.HTTPError:
                 return None, "UNREACHABLE"
@@ -53,8 +57,26 @@ class JupiterClient:
             body = {}
         if r.status_code != 200:
             return None, str(body.get("errorCode") or f"HTTP_{r.status_code}")
-        out = body.get("outAmount")
-        return (int(out), None) if out else (None, "NO_OUT_AMOUNT")
+        return (body, None) if body.get("outAmount") else (None, "NO_OUT_AMOUNT")
+
+    async def swap_transaction(self, quote: dict, user: str) -> str | None:
+        """Unsigned swap transaction (base64, versioned) for `quote`, paid and signed by `user`."""
+        async with self._sem:
+            self.calls += 1
+            try:
+                r = await self._http.post(SWAP_URL, json={
+                    "quoteResponse": quote, "userPublicKey": user,
+                    "dynamicComputeUnitLimit": True, "prioritizationFeeLamports": "auto",
+                })
+                body = r.json()
+            except (httpx.HTTPError, ValueError):
+                return None
+        return body.get("swapTransaction") if r.status_code == 200 else None
+
+    async def _quote(self, input_mint: str, output_mint: str, raw: int) -> tuple[int | None, str | None]:
+        """(outAmount, None) or (None, Jupiter's errorCode / a local reason)."""
+        body, err = await self.quote(input_mint, output_mint, raw)
+        return (int(body["outAmount"]), None) if body else (None, err)
 
     async def _out_amount(self, input_mint: str, output_mint: str, raw: int) -> int | None:
         return (await self._quote(input_mint, output_mint, raw))[0]
