@@ -39,12 +39,27 @@ from app.clients.solana_rpc import SolanaRPC  # noqa: E402
 from app.config import coingecko_api_key, data_dir, solana_rpc_url  # noqa: E402
 from app.core.confidence import assess  # noqa: E402
 from app.core.exit_model import optimal_split, pool_output_usd  # noqa: E402
+from app.clients.jupiter import settle_mint  # noqa: E402
 from app.core.pools import CASH_MINTS, INTERMEDIATE_MINTS, USDC  # noqa: E402
 from app.services.liquidity import load_token_liquidity  # noqa: E402
 
 JUP_QUOTE = "https://lite-api.jup.ag/swap/v1/quote"
 USDC_DECIMALS = 6
 SIZES_USD = (20, 100, 1_000, 5_000, 20_000)
+# Majors and stablecoins, measured on every run as their own group (not in the sample
+# stats): a judge types these first. Mints checked against CoinGecko /tokens/multi, 11 Dec 2026.
+MAJORS = {
+    "So11111111111111111111111111111111111111112": "SOL",
+    "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v": "USDC",
+    "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB": "USDT",
+    "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN": "JUP",
+    "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R": "RAY",
+    "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm": "WIF",
+    "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263": "BONK",
+    "HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3": "PYTH",
+    "jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL": "JTO",
+}
+MAJOR_SIZES_USD = (1_000, 20_000, 100_000, 1_000_000)
 MIN_POOL_RESERVE_USD = 5_000  # skip sample pools thinner than this: nothing to measure
 SKIP_MINTS = CASH_MINTS | INTERMEDIATE_MINTS
 PAGES = 10  # 20 pools per page from each listing
@@ -153,7 +168,8 @@ async def jupiter_quote(
     return None, None, [], []
 
 
-async def measure(cg: CoinGeckoClient, http: httpx.AsyncClient, mint: str, rpc: SolanaRPC) -> list[Row]:
+async def measure(cg: CoinGeckoClient, http: httpx.AsyncClient, mint: str, rpc: SolanaRPC,
+                  sizes: tuple[int, ...] = SIZES_USD) -> list[Row]:
     token = await cg.token(mint)
     price = float(token["price_usd"]) if token.get("price_usd") else None
     liq = await load_token_liquidity(cg, mint, price, rpc)
@@ -165,7 +181,7 @@ async def measure(cg: CoinGeckoClient, http: httpx.AsyncClient, mint: str, rpc: 
     pools = [b.pool for b in liq.pools]
     rows: list[Row] = []
     jup_sell_px: float | None = None
-    for usd in SIZES_USD:
+    for usd in sizes:
         amount = usd / ref
         split = optimal_split(pools, amount)
         a = assess(
@@ -174,9 +190,9 @@ async def measure(cg: CoinGeckoClient, http: httpx.AsyncClient, mint: str, rpc: 
         )
         outs = [pool_output_usd(p, x) for p, x in zip(pools, split.amounts)]
         tot = sum(outs) or 1.0
-        out_raw, impact, dexes, amm_keys = await jupiter_quote(http, mint, USDC, int(amount * 10**decimals))
+        out_raw, impact, dexes, amm_keys = await jupiter_quote(http, mint, settle_mint(mint), int(amount * 10**decimals))
         jup_usd = out_raw / 10**USDC_DECIMALS if out_raw else None
-        if usd == SIZES_USD[0] and jup_usd:
+        if usd == sizes[0] and jup_usd:
             jup_sell_px = jup_usd / amount
         rows.append(Row(
             mint=mint, symbol=token.get("symbol") or "?", size_usd=usd, price_usd=price,
@@ -200,8 +216,8 @@ async def measure(cg: CoinGeckoClient, http: httpx.AsyncClient, mint: str, rpc: 
     # A small buy next to the small sell: half the spread between the two fill prices
     # is the real all-in fee, their geometric mean the real mid price. Neither
     # depends on CoinGecko.
-    small = SIZES_USD[0]
-    bought_raw, _, _, _ = await jupiter_quote(http, USDC, mint, small * 10**USDC_DECIMALS)
+    small = sizes[0]
+    bought_raw, _, _, _ = await jupiter_quote(http, settle_mint(mint), mint, small * 10**USDC_DECIMALS)
     if bought_raw and jup_sell_px:
         buy_px = small / (bought_raw / 10**decimals)
         half_spread = (buy_px - jup_sell_px) / (buy_px + jup_sell_px)
@@ -229,6 +245,14 @@ UNSELLABLE_SHARE = 0.10  # both model and Jupiter return under 10% of paper valu
 
 
 def summarise(rows: list[dict]) -> None:
+    majors = [r for r in rows if r.get("group") == "major"]
+    if majors:
+        print("majors (not in the stats below):")
+        for r in majors:
+            d = f"{(r['model_usd'] / r['jup_usd'] - 1) * 100:+.2f}%" if r["jup_usd"] else "no quote"
+            ok = "in range" if r["jup_usd"] and r["low_usd"] <= r["jup_usd"] <= r["high_usd"] else "OUT"
+            print(f"  {r['symbol'][:6]:6} ${r['size_usd']:>9,}  {d:>9}  {ok}")
+    rows = [r for r in rows if r.get("group") != "major"]
     quoted = [r for r in rows if r["jup_usd"]]
     # Both sides agree the position can't be sold; a ratio of two near-zero numbers
     # (e.g. $0.73 vs $0.03 for $20) is noise, so these are counted, not scored.
@@ -313,8 +337,17 @@ async def run(n_tokens: int, offset: int, out: Path) -> None:
         httpx.AsyncClient(timeout=20) as http,
         SolanaRPC(solana_rpc_url()) as rpc,
     ):
-        mints = await sample_tokens(cg, n_tokens, offset)
+        mints = [m for m in await sample_tokens(cg, n_tokens, offset) if m not in MAJORS]
         print(f"sampled {len(mints)} tokens")
+        for mint in MAJORS:
+            try:
+                rs = await measure(cg, http, mint, rpc, MAJOR_SIZES_USD)
+            except Exception as e:  # noqa: BLE001
+                print(f"major {MAJORS[mint]} error: {type(e).__name__} {e}")
+                continue
+            for r in rs:
+                rows.append(asdict(r) | {"diff_pct": r.diff_pct, "group": "major"})
+            print(f"major {MAJORS[mint]:5} " + " ".join(f"{x.diff_pct:+.2f}" if x.diff_pct is not None else "n/a" for x in rs))
         for i, mint in enumerate(mints, 1):
             try:
                 rs = await measure(cg, http, mint, rpc)
@@ -361,7 +394,8 @@ def _stats(rs: list[dict]) -> dict | None:
 
 def build_summary(run: dict) -> dict:
     """What the Methodology page shows, plus every scored row so anyone can check it."""
-    rows = run["rows"]
+    majors = [r for r in run["rows"] if r.get("group") == "major"]
+    rows = [r for r in run["rows"] if r.get("group") != "major"]
     quoted = [r for r in rows if r["jup_usd"]]
     unsellable = [r for r in quoted if max(r["model_usd"], r["jup_usd"]) < UNSELLABLE_SHARE * r["size_usd"]]
     ok = [r for r in quoted if r not in unsellable]
@@ -379,7 +413,7 @@ def build_summary(run: dict) -> dict:
         "method": {
             "sample": "Distinct tokens from CoinGecko's top-volume and trending Solana pools, taken in turn from pools under $50K, $50K-500K and over $500K of liquidity until each list runs out.",
             "sizes_usd": list(run["sizes_usd"]),
-            "reference": "Jupiter lite-api /swap/v1/quote, token -> USDC, same token amount, seconds after the CoinGecko snapshot.",
+            "reference": "Jupiter lite-api /swap/v1/quote, token -> USDC (USDT for USDC itself), same token amount, seconds after the CoinGecko snapshot.",
             "error": "model / Jupiter - 1; positive means the model promised more than Jupiter pays.",
             "tuning": "The error bands were last set on a separate run of different tokens (11 Dec 2026); this run was not used to tune them.",
             "unsellable_rule": f"Not scored when both the model and Jupiter return under {UNSELLABLE_SHARE:.0%} of paper value.",
@@ -398,6 +432,15 @@ def build_summary(run: dict) -> dict:
         "by_confidence": [{"confidence": c, **(_stats([r for r in ok if r["confidence"] == c]) or {"n": 0})}
                           for c in ("high", "medium", "low")],
         "histogram": hist,
+        # Majors and stablecoins: their own table, larger sizes, not in the stats above.
+        "majors": [
+            {"mint": r["mint"], "symbol": r["symbol"], "size_usd": r["size_usd"], "confidence": r["confidence"],
+             "model_usd": round(r["model_usd"], 4), "low_usd": round(r["low_usd"], 4),
+             "high_usd": round(r["high_usd"], 4), "jupiter_usd": r["jup_usd"],
+             "error_pct": round((r["model_usd"] / r["jup_usd"] - 1) * 100, 3) if r["jup_usd"] else None,
+             "in_range": bool(r["jup_usd"]) and r["low_usd"] <= r["jup_usd"] <= r["high_usd"]}
+            for r in majors
+        ],
         "rows": [
             {"mint": r["mint"], "symbol": r["symbol"], "size_usd": r["size_usd"], "pool_class": pool_class(r),
              "confidence": r["confidence"], "model_usd": round(r["model_usd"], 4), "low_usd": round(r["low_usd"], 4),
