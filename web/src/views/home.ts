@@ -30,6 +30,7 @@ export function renderHome(view: HTMLElement): void {
         on the way out. TrueExit reads every pool a token trades in and shows what you'd actually receive,
         before you buy and before you sell.
       </p>
+      <p class="mt-3 max-w-xl text-sm text-muted">Not a screener and not trading advice. One question answered: can you actually get out?</p>
       <div class="mt-10 max-w-xl">${searchForm({ large: true })}</div>
       <div class="mt-4 max-w-xl" data-examples>
         <p class="text-sm text-muted">

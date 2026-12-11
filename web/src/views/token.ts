@@ -4,8 +4,8 @@ import { cents, esc, parseAmount, pct, price, short, validAmount, signedPct, tok
 import type { Cleanup } from "../main";
 import { checkGrid, confidenceChip, errorBox, flagList, jupiterSwapUrl, metaLine, poolTable, priceSource, rangeChip, rangeText, safePref, skeleton, type SafeBudget, budgetToggle, exitFeePct, feeDominated, limitValue, USDC } from "../ui";
 
-const PRESETS = [100, 500, 1_000, 5_000];
-const DEFAULT_USD = 500;
+const PRESETS = [500, 5_000, 25_000, 50_000];
+const DEFAULT_USD = 5_000;
 const DEBOUNCE_MS = 450;
 
 export function renderToken(view: HTMLElement, mint: string): Cleanup {

@@ -58,6 +58,10 @@ export function renderMethodology(view: HTMLElement): () => void {
           the sources, what we get wrong, and how often: we sell the same amounts through our model and
           ask Jupiter, the main Solana swap router, what it would pay.
         </p>
+        <div class="mt-8 border-l-2 border-accent pl-4">
+          <p class="font-medium text-ink">Why not just ask Jupiter?</p>
+          <p class="mt-2 text-ink-2">Jupiter answers one question: what do I get for this exact amount, right now? TrueExit answers the ones a single quote can't: how much of your whole wallet is actually sellable, the largest size you can sell or buy for under 3% loss, and which positions you can't get out of at all. We check every number against Jupiter so you can trust the rest.</p>
+        </div>
       </header>
       <section id="accuracy" class="mt-14 scroll-mt-8" data-accuracy>
         <div class="skeleton h-40"></div>
