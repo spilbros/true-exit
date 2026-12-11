@@ -147,14 +147,14 @@ function loadingState(wallet: string): string {
 }
 
 function reportView(r: PortfolioReport): string {
-  if (!r.holdings.length) return emptyView(r);
   const kept = r.holdings.filter((h) => !h.likely_spam);
   const spam = r.holdings.filter((h) => h.likely_spam);
+  if (!kept.length) return emptyView(r, spam);
   const analysed = kept.filter((h) => h.status === "analysed" && h.jupiter?.quote_usd != null);
   const jupTotal = analysed.reduce((s, h) => s + h.jupiter!.quote_usd!, 0);
   const modelTotal = analysed.reduce((s, h) => s + h.jupiter!.model_usd, 0); // the pool model before any Jupiter adjustment
   const jupDiff = jupTotal ? (modelTotal / jupTotal - 1) * 100 : null;
-  const holdingYou = r.holding_you.map((m) => kept.find((h) => h.mint === m)!).filter(Boolean);
+  const holdingYou = r.holding_you.map((m) => kept.find((h) => h.mint === m)!).filter((h) => h && h.loss_usd >= 50);
   const stuck = kept.filter((h) => h.status === "not_tradable" || h.status === "no_route");
   const stuckUsd = stuck.reduce((a, h) => a + h.paper_usd, 0);
   const one = stuck.length === 1;
@@ -188,7 +188,7 @@ function reportView(r: PortfolioReport): string {
     ${
       holdingYou.length
         ? `<p class="mt-6 text-ink-2">Hardest to get out of:
-            ${holdingYou.map((h) => `<a class="link" href="#" data-jump="${esc(h.mint)}">${esc(h.symbol)}</a> <span class="num loss">−${usd(h.loss_usd)}</span>`).join(" · ")}</p>`
+            ${holdingYou.map((h) => `<span class="whitespace-nowrap"><a class="link" href="#" data-jump="${esc(h.mint)}">${esc(h.symbol)}</a> <span class="num loss">−${usd(h.loss_usd)}</span></span>`).join(" · ")}</p>`
         : ""
     }
     ${
@@ -226,15 +226,19 @@ function reportView(r: PortfolioReport): string {
   </p>`;
 }
 
-function emptyView(r: PortfolioReport): string {
+function emptyView(r: PortfolioReport, spam: Holding[]): string {
+  const skipped = r.skipped_count
+    ? `CoinGecko lists ${r.skipped_count} ${r.skipped_count === 1 ? "holding" : "holdings"} here worth ${usd(r.skipped_usd)} in total: dust under $1, or tokens with no price.`
+    : "";
+  const head = spam.length
+    ? `<h1 class="mt-4 font-display text-3xl font-semibold">Nothing here we'd count as sellable.</h1>
+      <p class="mt-4 max-w-2xl text-ink-2"><span class="num">${spam.length}</span> ${spam.length === 1 ? "holding shows" : "holdings show"} <span class="num">${usd(r.spam_usd)}</span> on paper, but ${spam.length === 1 ? "it looks" : "they look"} like spam: CoinGecko flags ${spam.length === 1 ? "it" : "them"} as a honeypot, or ${spam.length === 1 ? "its pools hold" : "their pools hold"} under $1,000 in total. A price with nothing behind it is not money you can take out. ${skipped}</p>`
+    : `<h1 class="mt-4 font-display text-3xl font-semibold">This wallet holds no priced tokens.</h1>
+      <p class="mt-4 max-w-2xl text-ink-2">${skipped || "CoinGecko lists no token balances for it on Solana."} Try one of the example wallets, or paste a token address to check it before you buy.</p>`;
   return `<section class="reveal py-6">
     <p class="label">Wallet <a class="link num normal-case" href="https://solscan.io/account/${esc(r.wallet)}" target="_blank" rel="noopener">${esc(short(r.wallet))}</a></p>
-    <h1 class="mt-4 font-display text-3xl font-semibold">This wallet holds no priced tokens.</h1>
-    <p class="mt-4 max-w-2xl text-ink-2">${
-      r.skipped_count
-        ? `CoinGecko lists ${r.skipped_count} ${r.skipped_count === 1 ? "holding" : "holdings"} here worth ${usd(r.skipped_usd)} in total: dust under $1, or tokens with no price.`
-        : "CoinGecko lists no token balances for it on Solana."
-    } Try one of the example wallets, or paste a token address to check it before you buy.</p>
+    ${head}
+    ${spam.length ? `<div class="mt-8 border-t border-rule" role="list">${spam.map(row).join("")}</div>` : ""}
     <p class="mt-6"><a class="btn btn-ghost px-4 py-2 text-sm" href="/" data-nav>Example wallets</a></p>
   </section>`;
 }
@@ -388,6 +392,14 @@ function rangeSummary(hs: Holding[]): string {
   let out = `Inside our model's range on <span class="num text-ink-2">${inside} of ${hs.length}</span>.`;
   if (below.length) out += ` <span class="loss">Our model was too high on ${names(below)}</span>: those use Jupiter's lower number.`;
   if (above.length) out += ` Jupiter pays more on ${names(above)}.`;
+  // A small aggregate gap can hide large per-token gaps that cancel out; name the largest.
+  const gaps = hs.filter((h) => h.jupiter?.diff_pct != null);
+  if (gaps.length > 1) {
+    const worst = gaps.reduce((a, b) => (Math.abs(b.jupiter!.diff_pct!) > Math.abs(a.jupiter!.diff_pct!) ? b : a));
+    const d = worst.jupiter!.diff_pct!;
+    if (Math.abs(d) >= 1)
+      out += ` Largest single gap: ${names([worst])}, model <span class="num${Math.abs(d) > 20 ? " loss" : ""}">${signedPct(d)}</span> vs Jupiter.`;
+  }
   return out;
 }
 
