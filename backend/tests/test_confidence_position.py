@@ -121,3 +121,22 @@ def test_jupiter_outside_our_range_widens_it_and_takes_the_cautious_figure():
     assert confidence.reconcile_with_jupiter(100.0, 98.0, 101.0, "medium", None).reason is None
     far_above = confidence.reconcile_with_jupiter(100.0, 98.0, 101.0, "high", 110.0)
     assert far_above.confidence == "medium" and far_above.estimate == 100.0
+
+
+def test_exit_plan_splits_a_position_too_big_for_one_sell():
+    # $100K pool, $20K position: one sell loses ~17%, pieces of ~1.2% of the pool stay under 3%.
+    pos = analyse_position([bp(1_000_000, 100_000)], 200_000, has_market_price=True, volume_24h_usd=50_000.0)
+    plan = pos.plan
+    assert plan is not None and plan.budget_pct == 3.0
+    assert plan.chunk_usd == pytest.approx(pos.max_sell[1].sell_usd)
+    assert plan.sells * plan.chunk_usd >= pos.paper_usd > (plan.sells - 1) * plan.chunk_usd
+    assert plan.loss_usd < plan.now_loss_usd
+    assert plan.loss_usd <= pos.paper_usd * 0.03 + 1e-6
+    assert plan.daily_usd == pytest.approx(5_000) and plan.days == 4
+
+
+def test_no_plan_when_one_sell_fits_or_volume_unknown():
+    small = analyse_position([bp(1_000_000, 100_000)], 1_000, has_market_price=True, volume_24h_usd=50_000.0)
+    assert small.plan is None
+    quiet = analyse_position([bp(1_000_000, 100_000)], 200_000, has_market_price=True, volume_24h_usd=None)
+    assert quiet.plan is not None and quiet.plan.days is None

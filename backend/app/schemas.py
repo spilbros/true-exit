@@ -70,6 +70,21 @@ class Flag(BaseModel):
     links: list[str] = []
 
 
+class ExitPlan(BaseModel):
+    """Selling in pieces that each stay within a loss budget, paced by daily volume.
+    Assumes arbitrage refills the pools between sells; nothing guarantees that."""
+
+    budget_pct: float
+    chunk_usd: float  # paper value of one sell
+    sells: int
+    receive_usd: float  # all sells added up, if pools recover between them
+    loss_usd: float
+    now_loss_usd: float  # selling everything at once, same model
+    volume_24h_usd: float | None
+    daily_usd: float | None  # pace: at most VOLUME_SHARE of a day's trading
+    days: int | None
+
+
 class PositionExit(BaseModel):
     """Exit analysis for one position, pure model output."""
 
@@ -82,6 +97,7 @@ class PositionExit(BaseModel):
     confidence_reasons: list[str]
     pools: list[PoolView]
     exit_liquidity_usd: float
+    plan: ExitPlan | None = None
 
 
 class Holding(BaseModel):

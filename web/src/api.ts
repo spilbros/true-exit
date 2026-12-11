@@ -48,6 +48,17 @@ export interface Flag {
   detail: string;
   links: string[];
 }
+export interface ExitPlan {
+  budget_pct: number;
+  chunk_usd: number;
+  sells: number;
+  receive_usd: number;
+  loss_usd: number;
+  now_loss_usd: number;
+  volume_24h_usd: number | null;
+  daily_usd: number | null;
+  days: number | null;
+}
 export interface PositionExit {
   price_usd: number;
   paper_usd: number;
@@ -58,6 +69,7 @@ export interface PositionExit {
   confidence_reasons: string[];
   pools: PoolView[];
   exit_liquidity_usd: number;
+  plan?: ExitPlan | null;
 }
 export interface Holding {
   mint: string;
