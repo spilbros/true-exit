@@ -104,3 +104,14 @@ def test_range_position():
     assert range_position(0.9, 1, 2) == "below"
     assert range_position(1.5, 1, 2) == "inside"
     assert range_position(2.1, 1, 2) == "above"
+
+
+def test_issuer_stablecoin_authority_is_a_note_not_a_flag():
+    from app.core.risk import RiskReport, authority_flags
+    r = RiskReport()
+    authority_flags({"mint_authority": "yes", "freeze_authority": "yes"}, r, "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v")
+    assert [f.severity for f in r.flags] == ["info"] and "Circle" in r.flags[0].detail
+    assert r.checks["mint_authority"] == "ok" and r.checks["freeze_authority"] == "ok"
+    other = RiskReport()
+    authority_flags({"mint_authority": "yes", "freeze_authority": "no"}, other, "SomeMint")
+    assert other.flags[0].severity == "high"

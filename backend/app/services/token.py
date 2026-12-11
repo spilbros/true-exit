@@ -107,6 +107,7 @@ async def load_context(
         now=now,
         transfer_fee_bps=liq.transfer_fee.bps if liq.transfer_fee else None,
         transfer_fee_adjustable=bool(liq.transfer_fee and liq.transfer_fee.adjustable),
+        mint=mint,
     )
     return TokenContext(liq, report)
 
@@ -168,6 +169,14 @@ async def trade_check(
             flagged=diff is None or abs(diff) > JUPITER_FLAG_DIFF_PCT,
             vs_range=range_position(jup_back, check.sell_back_low_usd, check.sell_back_high_usd),
         )
+        r = confidence.reconcile_with_jupiter(
+            check.sell_back_usd, check.sell_back_low_usd, check.sell_back_high_usd, check.confidence, jup_back)
+        if r.reason:
+            check = check.model_copy(update={
+                "sell_back_usd": r.estimate, "sell_back_low_usd": r.low, "sell_back_high_usd": r.high,
+                "round_trip_pct": loss_pct(usd, 1.0, r.estimate), "confidence": r.confidence,
+                "confidence_reasons": [*check.confidence_reasons, r.reason],
+            })
     return TradeCheckReport(
         token=TokenSummary(
             mint=mint, symbol=t.get("symbol") or "?", name=t.get("name") or "", decimals=decimals,
@@ -200,10 +209,11 @@ async def sell_quote(
     )
     quote = await jup.sell_quote_usd(mint, amount, int(t.get("decimals") or 0))
     diff = (split.output_usd / quote - 1) * 100 if quote else None
+    r = confidence.reconcile_with_jupiter(split.output_usd, a.low_usd, a.high_usd, a.confidence, quote)
     return SellQuote(
-        mint=mint, amount=amount, paper_usd=amount * ref, receive_usd=split.output_usd,
-        receive_low_usd=a.low_usd, receive_high_usd=a.high_usd,
-        loss_pct=loss_pct(amount, ref, split.output_usd), confidence=a.confidence,
+        mint=mint, amount=amount, paper_usd=amount * ref, receive_usd=r.estimate,
+        receive_low_usd=r.low, receive_high_usd=r.high,
+        loss_pct=loss_pct(amount, ref, r.estimate), confidence=r.confidence,
         jupiter=JupiterCheck(
             quote_usd=quote, model_usd=split.output_usd, diff_pct=diff,
             flagged=diff is None or abs(diff) > JUPITER_FLAG_DIFF_PCT,

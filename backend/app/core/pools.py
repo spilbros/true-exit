@@ -32,8 +32,10 @@ EXIT_MINTS = QUOTE_MINTS | INTERMEDIATE_MINTS
 # A pair token with this much DEX liquidity of its own is treated like a vetted
 # intermediate: the second hop is not where the cost is.
 LIQUID_VIA_USD = 1_000_000
-# How many distinct pair tokens per token we look up (one CoinGecko call each).
-VIA_LOOKUPS = 5
+# A pool paired with an unchecked token whose pair side is worth this many times the
+# side being sold is pricing that token off itself: IOTA / SOL held $13.9M of IOTA
+# against 301 SOL (11 Dec 2026), so a SOL seller would be paid in a token nobody buys.
+MAX_UNVETTED_IMBALANCE = 20.0
 
 # Pool prices in CoinGecko snapshots lag the market. A pool within this factor of
 # the market price is live: we keep its depth and re-centre it on the market price.
@@ -192,6 +194,8 @@ def build_pools(detail: list[dict], mint: str) -> list[BuiltPool]:
         if any(v is None for v in values):
             continue  # e.g. a pair token CoinGecko can't price
         tok_bal, q_bal, q_price, tok_in_quote = values
+        if via not in EXIT_MINTS and q_bal > MAX_UNVETTED_IMBALANCE * tok_bal * tok_in_quote:
+            continue
         fee, fee_src = pool_fee(a, dex)
         if dex == "pumpswap" and fee_src in ("dex default", "fallback"):
             fee, fee_src = pumpswap_fee(mint, via, tok_in_quote)
@@ -204,7 +208,8 @@ def build_pools(detail: list[dict], mint: str) -> list[BuiltPool]:
 
 
 def with_onchain_reserves(pools: list[BuiltPool], reserves: dict, mint: str) -> list[BuiltPool]:
-    """Swap CoinGecko's balance snapshot for live vault reserves where we have them.
+    """Swap CoinGecko's balance snapshot for live vault reserves where we have them
+    (constant-product pools), and on-chain fee and active depth (concentrated ones).
 
     `reserves` maps pool address -> clients.solana_rpc.Reserves. The pair token's USD
     price stays CoinGecko's (SOL, USDC: deep markets, no lag worth modelling).
@@ -212,15 +217,18 @@ def with_onchain_reserves(pools: list[BuiltPool], reserves: dict, mint: str) -> 
     out = []
     for b in pools:
         r = reserves.get(b.pool.address)
-        if r is None or b.pool.dex not in CONSTANT_PRODUCT_DEXES:
+        if r is None:
             out.append(b)
             continue
         if r.base_mint == mint and r.quote_mint == b.via:
-            tok, quote = r.base, r.quote
+            tok, quote, v_tok, v_quote = r.base, r.quote, r.virtual_base, r.virtual_quote
         elif r.quote_mint == mint and r.base_mint == b.via:
-            tok, quote = r.quote, r.base
+            tok, quote, v_tok, v_quote = r.quote, r.base, r.virtual_quote, r.virtual_base
         else:
             out.append(b)  # not the pair we think it is: keep the snapshot
+            continue
+        if b.pool.concentrated:
+            out.append(_onchain_concentrated(b, tok, quote, v_tok, v_quote, r.fee))
             continue
         pool = replace(b.pool, token_reserve=tok, quote_reserve=quote)
         fee_source = b.fee_source
@@ -231,6 +239,25 @@ def with_onchain_reserves(pools: list[BuiltPool], reserves: dict, mint: str) -> 
             pool, fee_source = replace(pool, fee=r.fee), "on-chain"
         out.append(replace(b, pool=pool, fee_source=fee_source, onchain=True))
     return out
+
+
+def _onchain_concentrated(b: BuiltPool, tok: float, quote: float, v_tok: float, v_quote: float,
+                          fee: float | None) -> BuiltPool:
+    """A concentrated pool with its on-chain fee and, where L is known, its active depth.
+
+    Whirlpool / Raydium CLMM: the liquidity L active at the current price gives virtual
+    reserves x = L/sqrtP, y = L*sqrtP; x*y=k on them is exact until the price crosses
+    into a range with different liquidity, so it stays an approximation for large
+    sells. Payout is capped by what the pool really holds. Meteora DLMM: fee only.
+    """
+    pool = b.pool if fee is None else replace(b.pool, fee=fee)
+    fee_source = b.fee_source if fee is None else "on-chain"
+    if v_tok <= 0 or v_quote <= 0:
+        return replace(b, pool=pool, fee_source=fee_source)
+    price_in_quote = v_quote / v_tok
+    pool = replace(pool, token_reserve=v_tok, quote_reserve=v_quote, quote_cap=quote, token_cap=tok,
+                   tvl_usd=(tok * price_in_quote + quote) * pool.quote_price_usd)
+    return replace(b, pool=pool, fee_source=fee_source, onchain=True)
 
 
 def with_quote_prices(pools: list[BuiltPool], prices: dict[str, float]) -> list[BuiltPool]:
@@ -252,7 +279,7 @@ MIN_VIA_OUTSIDE_USD = 100.0
 
 
 def cap_by_via_depth(pools: list[BuiltPool]) -> list[BuiltPool]:
-    """Limit pools paired with an unchecked thin token by where that token can be sold.
+    """Limit pools paired with an unchecked token (thin or not) by where that token can be sold.
 
     The second hop isn't modelled, so such a pool could look like it pays out its whole
     quote side. But that quote is a token whose own liquidity may sit mostly in this very
@@ -263,25 +290,28 @@ def cap_by_via_depth(pools: list[BuiltPool]) -> list[BuiltPool]:
     """
     out = []
     for b in pools:
-        if not b.unknown_via or b.via_liquidity_usd is None:
+        if b.via in EXIT_MINTS or b.via_liquidity_usd is None:
             out.append(b)
             continue
-        quote_usd = b.pool.quote_reserve * b.pool.quote_price_usd
+        quote_usd = min(b.pool.quote_reserve, b.pool.quote_cap) * b.pool.quote_price_usd
         outside = b.via_liquidity_usd - quote_usd
         if outside < MIN_VIA_OUTSIDE_USD:
             continue
         k = min(1.0, outside / 2 / quote_usd) if quote_usd > 0 else 1.0
         if k < 1.0:
-            b = replace(b, pool=replace(b.pool, token_reserve=b.pool.token_reserve * k,
-                                        quote_reserve=b.pool.quote_reserve * k))
+            p = b.pool
+            b = replace(b, pool=replace(p, token_reserve=p.token_reserve * k, quote_reserve=p.quote_reserve * k,
+                                        quote_cap=p.quote_cap * k, token_cap=p.token_cap * k,
+                                        tvl_usd=p.tvl_usd * k))
         out.append(b)
     return out
 
 
 def onchain_price_usd(pools: list[BuiltPool]) -> float | None:
     """Liquidity-weighted spot price across pools read on-chain, or None if there are none."""
-    # Weighted by live depth (quote side x 2), not CoinGecko's possibly stale liquidity figure.
-    live = [(b.spot_price_usd, 2 * b.pool.quote_reserve * b.pool.quote_price_usd)
+    # Weighted by live depth (quote side x 2, or what a concentrated pool really holds),
+    # not CoinGecko's possibly stale liquidity figure.
+    live = [(b.spot_price_usd, b.pool.liquidity_usd)
             for b in pools if b.onchain and b.spot_price_usd > 0]
     total = sum(w for _, w in live)
     return sum(p * w for p, w in live) / total if total > 0 else None
@@ -290,7 +320,7 @@ def onchain_price_usd(pools: list[BuiltPool]) -> float | None:
 def _recentre(pool: Pool, price_usd: float) -> Pool:
     """Same pool depth, spot price moved to `price_usd`."""
     price_in_quote = price_usd / pool.quote_price_usd
-    if pool.concentrated:
+    if pool.concentrated and not pool.active_liquidity:
         value_quote = pool.quote_reserve * 2  # virtual 50/50 pool: keep its total value
         return replace(pool, token_reserve=value_quote / 2 / price_in_quote, quote_reserve=value_quote / 2)
     k = pool.token_reserve * pool.quote_reserve

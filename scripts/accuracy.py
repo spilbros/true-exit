@@ -76,6 +76,7 @@ class Row:
     model_pools: list[dict]  # pools the model routed through: address, dex, liquidity, share
     jup_half_spread: float | None = None  # Jupiter: (buy - sell) / (buy + sell) at $20, ~ all-in fee
     price_vs_mid: float | None = None  # CoinGecko price / Jupiter mid price - 1
+    share_clmm_live: float = 0.0  # ... from concentrated pools with on-chain active liquidity
 
     @property
     def diff_pct(self) -> float | None:
@@ -183,6 +184,8 @@ async def measure(cg: CoinGeckoClient, http: httpx.AsyncClient, mint: str, rpc: 
             share_cp=sum(o for b, o in zip(liq.pools, outs) if not b.two_hop and not b.pool.concentrated) / tot,
             share_clmm=sum(o for b, o in zip(liq.pools, outs) if not b.two_hop and b.pool.concentrated) / tot,
             share_two_hop=sum(o for b, o in zip(liq.pools, outs) if b.two_hop) / tot,
+            share_clmm_live=sum(o for b, o in zip(liq.pools, outs)
+                                if not b.two_hop and b.pool.active_liquidity) / tot,
             n_pools=len(pools), confidence=a.confidence, model_usd=split.output_usd,
             low_usd=a.low_usd, high_usd=a.high_usd, jup_usd=jup_usd, jup_impact_pct=impact,
             jup_dexes=dexes, jup_lag_s=round(time.monotonic() - snap, 2),

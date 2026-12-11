@@ -27,17 +27,18 @@ Built for the [CoinGecko x Superteam hackathon](https://superteam.fun/earn/listi
 
 ## How accurate is it
 
-`scripts/accuracy.py` samples tokens from CoinGecko's top-volume and trending Solana pools, sells $20, $100, $1k, $5k and $20k of each through the model, and asks Jupiter for a live quote on the same amount seconds later. The latest published run (11 Dec 2026, 85 tokens, 379 scored sells) uses different tokens from the run the error bands were tuned on. The sample is drawn in turn from thin (under $50K), mid and deep pools:
+`scripts/accuracy.py` samples tokens from CoinGecko's top-volume and trending Solana pools, sells $20, $100, $1k, $5k and $20k of each through the model, and asks Jupiter for a live quote on the same amount seconds later. The latest published run (11 Dec 2026, 94 tokens, 413 scored sells) uses different tokens from the run the error bands were tuned on. The sample is drawn in turn from thin (under $50K), mid and deep pools:
 
 | | Jupiter inside our range | Median error |
 |---|---|---|
-| All sells | 97% | 0.31% |
-| $20k sells | 96% | 1.25% |
-| Tokens under $50K liquidity | 98% | 0.31% |
-| Constant-product pools (read on-chain) | 100% | 0.15% |
-| High confidence | 100% | 0.15% |
+| All sells | 97% | 0.16% |
+| $20k sells | 94% | 0.65% |
+| Tokens under $50K liquidity | 94% | 0.27% |
+| Tokens over $500K liquidity | 100% | 0.09% |
+| Constant-product pools (read on-chain) | 98% | 0.09% |
+| Concentrated pools | 97% | 0.24% |
 
-Median range width is 3.8%. On 10 Dec, before on-chain reserves, the median error was 0.52%: CoinGecko's pool snapshots valued SOL up to 3.7% too high, and the model inherited the gap. Reading Raydium (AMM v4, CPMM) and PumpSwap pools from their accounts fixed it. For MAX, x·y=k on the Raydium vaults gives 43.4437 SOL, the same as Jupiter's quote to the last digit.
+Median range width is 3.4%. On 10 Dec, before on-chain reads, the median error was 0.52%: CoinGecko's pool snapshots valued SOL up to 3.7% too high, and concentrated pools were guessed from their balances with default fees. Reading Raydium (AMM v4, CPMM) and PumpSwap vaults fixed the first; reading Orca Whirlpool and Raydium CLMM active liquidity and fees fixed the second (concentrated pools: 0.84% -> 0.24%). For MAX, x·y=k on the Raydium vaults gives 43.4437 SOL, the same as Jupiter's quote to the last digit.
 
 Breakdown by pool type and confidence, the largest misses, and every row: [methodology page](https://trueexit.bucovskij.xyz/methodology), raw data in [`backend/app/accuracy/latest.json`](backend/app/accuracy/latest.json).
 
@@ -63,6 +64,7 @@ CoinGecko is credited on every page that shows its data.
 
 - **Onchain liquidity.** Every estimate is a constant-product calculation over the live reserves of Solana DEX pools (Raydium, PumpSwap, Orca, Meteora and others), split across pools the way a router would.
 - **On-chain pool reserves.** For Raydium AMM v4, Raydium CPMM and PumpSwap pools we decode the pool account (`getMultipleAccounts`) and read both vault balances, minus what isn't liquidity: AMM v4's pending PnL, CPMM's protocol/fund/creator fee buckets, plus PumpSwap's `virtual_quote_reserves`. Fees come from the AMM v4 pool account and the CPMM `AmmConfig` account. These live pools also set the reference price, so CoinGecko's snapshot lag never reaches the estimate. Whether a PumpSwap pool is a pump.fun graduate (tiered fees) comes from its `coin_creator` field.
+- **On-chain concentrated pools.** Orca Whirlpool and Raydium CLMM accounts give the fee rate, the liquidity `L` active at the current price and `sqrt_price`; the pool is modelled as a constant-product pool with `x = L/√P`, `y = L·√P`, capped at its real vault balances. Meteora DLMM gives its base and variable fee. A $5,000 SOL round trip went from 0.52% to 0.09% (Jupiter: 0.02%), JUP from 1.24% to 0.38% (0.26%).
 - **Solana RPC.** We read Token-2022 mint accounts (`getAccountInfo`, `jsonParsed`) for transfer fees, fold the fee into every sell, and flag tokens whose issuer can raise it.
 - **Solana Actions / Blink.** `GET/POST /api/actions/token/{mint}` implement the Actions spec (v2): buy-size buttons, an amount input, an inline result (`post` response, no transaction) and an `external-link` to the full report. `/actions.json` maps TrueExit token pages to their blink. Since dial.to is paused, `/blink/{mint}` renders the card from the same API.
 - **Jupiter.** Live quotes from Jupiter, Solana's main swap router, are the reference every estimate is checked against. Tokens Jupiter refuses to trade are shown as blocked.
@@ -73,12 +75,12 @@ CoinGecko is credited on every page that shows its data.
 1. List every pool of the token (CoinGecko), against SOL, USDC or any other priced token. Pump.fun bonding curves are skipped.
 2. Read each pool's balances and fee: Raydium AMM v4, Raydium CPMM and PumpSwap pools from the blockchain, others from CoinGecko. Fees come from the pool account, the pool name, PumpSwap's published fee tiers (1.25% to 0.30% by market cap), or the DEX default; add the Token-2022 transfer fee.
 3. Drop pools priced more than 1.5× away from the market (dead liquidity) and re-centre the rest on one reference price: the live on-chain pools' price, or CoinGecko's market price when no pool was read on-chain.
-4. Price a sell of `a` tokens into a pool holding `x` tokens and `y` quote: `out = y·a(1−f) / (x + a(1−f))`. Concentrated-liquidity pools use the same curve as an approximation, capped at what they hold; pools paired with another token are priced in two steps. A pool paired with a thin, unchecked token can pay out at most half of that token's liquidity outside the pool, and is dropped when there is none.
+4. Price a sell of `a` tokens into a pool holding `x` tokens and `y` quote: `out = y·a(1−f) / (x + a(1−f))`. Whirlpool and Raydium CLMM pools use the same curve on their active liquidity (`x = L/√P`, `y = L·√P`), other concentrated pools on their balances, all capped at what the pool holds; a pool paired with an unchecked token worth 20× the side being sold is skipped; pools paired with another token are priced in two steps. A pool paired with a thin, unchecked token can pay out at most half of that token's liquidity outside the pool, and is dropped when there is none.
 5. Split the sell across pools so every pool ends at the same marginal price (bisection), which maximises the total. `loss = 1 − received / (amount × price)`.
-6. Attach a range: price error between sources, plus terms that grow with sell size / liquidity, wider for concentrated pools and two-step routes. Confidence is high when ≥90% of the money comes from constant-product pools, low when inputs are missing.
+6. Attach a range: price error between sources, plus terms that grow with sell size / liquidity, wider for concentrated pools and two-step routes. Confidence is high when ≥90% of the money comes from constant-product pools, low when inputs are missing. When Jupiter's live quote falls outside the range, the product widens the range to cover it, shows the more cautious of the two numbers and lowers confidence; the accuracy table scores the model before that step.
 7. Check the full-position estimate against Jupiter; flag gaps over 20%.
 
-Limits, stated on the methodology page: balances of pools we can't read on-chain are snapshots; concentrated pools are approximated; Jupiter is a quote, not a fill; the accuracy sample favours active tokens; liquidity-removal history exists only for PumpSwap pools.
+Limits, stated on the methodology page: balances of pools we can't read on-chain are snapshots; concentrated pools are exact only near the current price (Meteora DLMM depth isn't read); Jupiter is a quote, not a fill; the accuracy sample favours active tokens; liquidity-removal history exists only for PumpSwap pools.
 
 ## Run it
 

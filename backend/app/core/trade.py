@@ -107,17 +107,23 @@ def analyse_trade(
         MaxSell(max_loss_pct=p, sell_usd=max_safe_buy(sell_pools, buy_pools, price, p), share_of_position=None)
         for p in LOSS_BUDGETS_PCT
     ]
+    # Buying and selling straight back at the same price: the price error cancels, and
+    # no route among these pools pays both legs' fees at less than the cheapest one.
+    cheapest_fee = min((p.fee for p in sell_pools if p.token_reserve > 0), default=0.0)
+    ceiling = usd * (1 - cheapest_fee) ** 2
     return TradeCheck(
         usd=usd,
         tokens=tokens,
         value_usd=value,
         entry_loss_pct=loss_pct(usd, 1.0, value),
         sell_back_usd=back,
-        # Range of the round trip: both legs' model errors compound.
-        sell_back_low_usd=back * (entry_a.low_usd / buy.output_usd) * (exit_a.low_usd / back) if back and buy.output_usd else 0.0,
-        sell_back_high_usd=min(
-            back * (entry_a.high_usd / buy.output_usd) * (exit_a.high_usd / back), usd
-        ) if back and buy.output_usd else 0.0,
+        # Range of the round trip: both legs' depth errors compound, but their price error
+        # cancels (the buy and the sell-back meet the same reference price).
+        sell_back_low_usd=min(back * (entry_a.low_usd / buy.output_usd - entry_a.price_lo)
+                              * (exit_a.low_usd / back - exit_a.price_lo), back) if back and buy.output_usd else 0.0,
+        sell_back_high_usd=max(min(
+            back * (entry_a.high_usd / buy.output_usd) * (exit_a.high_usd / back), ceiling
+        ), back) if back and buy.output_usd else 0.0,
         exit_loss_pct=loss_pct(tokens, price, back),
         round_trip_pct=loss_pct(usd, 1.0, back),
         confidence=weaker.confidence,

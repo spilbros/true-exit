@@ -25,10 +25,20 @@ class Pool:
     quote_price_usd: float  # USD price of one quote token
     fee: float  # swap fee as a fraction, e.g. 0.0025
     concentrated: bool = False  # CLMM / DLMM: constant-product is an approximation
+    # Concentrated pools read on-chain: reserves above are virtual (from active
+    # liquidity L), deeper than what the pool holds. The pool still cannot pay out
+    # more than its real balances, and its liquidity is what it really holds.
+    quote_cap: float = math.inf  # most quote the pool can pay a seller
+    token_cap: float = math.inf  # most token the pool can pay a buyer
+    tvl_usd: float = 0.0  # real value held, when the reserves are virtual
 
     @property
     def liquidity_usd(self) -> float:
-        return self.quote_reserve * self.quote_price_usd * 2
+        return self.tvl_usd or self.quote_reserve * self.quote_price_usd * 2
+
+    @property
+    def active_liquidity(self) -> bool:
+        return self.quote_cap < math.inf
 
 
 def anchored_pool(
@@ -87,7 +97,7 @@ def pool_output_usd(pool: Pool, amount: float) -> float:
         return 0.0
     effective = amount * (1 - pool.fee)
     quote_out = pool.quote_reserve * effective / (pool.token_reserve + effective)
-    return quote_out * pool.quote_price_usd
+    return min(quote_out, pool.quote_cap) * pool.quote_price_usd
 
 
 def _marginal_at_zero(pool: Pool) -> float:
@@ -102,6 +112,8 @@ def _amount_at_marginal(pool: Pool, marginal: float) -> float:
     """
     x, y, g, p = pool.token_reserve, pool.quote_reserve, 1 - pool.fee, pool.quote_price_usd
     q = (math.sqrt(x * y * g * p / marginal) - x) / g
+    if pool.quote_cap < y:  # past the point where the pool runs out of quote, selling more pays nothing
+        q = min(q, pool.quote_cap * x / (y - pool.quote_cap) / g)
     return max(0.0, q)
 
 
@@ -196,4 +208,7 @@ def buy_side(pool: Pool, token_price_usd: float) -> Pool:
         quote_price_usd=token_price_usd,
         fee=pool.fee,
         concentrated=pool.concentrated,
+        quote_cap=pool.token_cap,
+        token_cap=pool.quote_cap * pool.quote_price_usd,
+        tvl_usd=pool.tvl_usd,
     )

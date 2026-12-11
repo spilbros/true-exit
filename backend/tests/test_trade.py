@@ -67,3 +67,10 @@ def test_max_safe_buy_is_the_size_where_the_round_trip_hits_the_budget():
 def test_max_safe_buy_is_zero_when_fees_alone_exceed_the_budget():
     t = analyse_trade([bp(1_000_000, 100_000, fee=0.01)], 100, has_market_price=True, volume_24h_usd=1e5)
     assert t and t.max_safe[0].max_loss_pct == 1 and t.max_safe[0].sell_usd == 0.0
+
+
+def test_round_trip_range_never_tops_out_at_zero_cost():
+    pools = [bp(1_000_000_000, 100_000_000, fee=0.0005), bp(500_000, 50_000, fee=0.01, concentrated=True, addr="c")]
+    t = analyse_trade(pools, 5_000, has_market_price=True, volume_24h_usd=1e7)
+    assert t.sell_back_high_usd <= 5_000 * (1 - 0.0005) ** 2
+    assert t.sell_back_usd <= t.sell_back_high_usd

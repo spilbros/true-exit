@@ -11,9 +11,7 @@ from app.clients.solana_rpc import SolanaRPC, TransferFee
 from app.core.pools import (
     EXIT_MINTS,
     USDC,
-    VIA_LOOKUPS,
     BuiltPool,
-    CONSTANT_PRODUCT_DEXES,
     build_pools,
     cap_by_via_depth,
     exit_pool_addresses,
@@ -67,8 +65,7 @@ async def load_token_liquidity(
     built = build_pools(await cg.pools_multi(addresses), mint)
     built = with_quote_prices(built, await _pair_prices(cg, {b.via for b in built}))
     if rpc:
-        cp = [b.pool.address for b in built if b.pool.dex in CONSTANT_PRODUCT_DEXES]
-        built = with_onchain_reserves(built, await rpc.pool_reserves(cp), mint)
+        built = with_onchain_reserves(built, await rpc.pool_reserves([b.pool.address for b in built]), mint)
     live_price = onchain_price_usd(built)
     # Live constant-product pools are where the price is actually made; CoinGecko's
     # price can trail them by a few percent, which the exit would inherit.
@@ -78,20 +75,15 @@ async def load_token_liquidity(
 
 
 async def with_via_liquidity(cg: CoinGeckoClient, pools: list[BuiltPool]) -> list[BuiltPool]:
-    """Look up the own liquidity of pair tokens outside the vetted list (largest pools
-    first, VIA_LOOKUPS tokens at most); the rest stay unchecked, i.e. treated as thin."""
-    vias: list[str] = []
-    for b in sorted(pools, key=lambda b: b.pool.liquidity_usd, reverse=True):
-        if b.via not in EXIT_MINTS and b.via not in vias:
-            vias.append(b.via)
-    vias = vias[:VIA_LOOKUPS]
+    """Look up the own liquidity of every pair token outside the vetted list (one
+    /tokens/multi call per 30). A token CoinGecko doesn't return stays unchecked."""
+    vias = sorted({b.via for b in pools if b.via not in EXIT_MINTS})
     if not vias:
         return pools
-    found = await asyncio.gather(*(cg.token(v) for v in vias), return_exceptions=True)
-    liq = {
-        v: float(t.get("total_reserve_in_usd") or 0)
-        for v, t in zip(vias, found) if not isinstance(t, BaseException)
-    }
+    try:
+        liq = await cg.tokens_liquidity(vias)
+    except Exception:  # noqa: BLE001 - the lookup only narrows the model; keep going without it
+        return pools
     return [replace(b, via_liquidity_usd=liq[b.via]) if b.via in liq else b for b in pools]
 
 

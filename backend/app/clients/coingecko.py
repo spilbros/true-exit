@@ -18,6 +18,7 @@ BASE_URL = "https://pro-api.coingecko.com/api/v3/onchain"
 SIMPLE_TOKEN_PRICE_URL = "https://pro-api.coingecko.com/api/v3/simple/token_price/solana"  # absolute: not onchain
 NETWORK = "solana"
 POOLS_MULTI_MAX = 30  # addresses per /pools/multi call
+TOKENS_MULTI_MAX = 30  # addresses per /tokens/multi call (Analyst allows 50)
 TOP_HOLDERS_MAX = 40  # Solana limit for /top_holders
 
 # Cache lifetimes in seconds. Prices and pool balances move fast; token security
@@ -93,6 +94,18 @@ class CoinGeckoClient:
         """Token attributes: symbol, decimals, price_usd, total_reserve_in_usd, ..."""
         d = await self._get(f"/networks/{NETWORK}/tokens/{mint}")
         return d["data"]["attributes"]
+
+    async def tokens_liquidity(self, mints: list[str]) -> dict[str, float]:
+        """total_reserve_in_usd per mint from /tokens/multi (up to 50 per call)."""
+        out: dict[str, float] = {}
+        for i in range(0, len(mints), TOKENS_MULTI_MAX):
+            chunk = mints[i : i + TOKENS_MULTI_MAX]
+            d = await self._get(f"/networks/{NETWORK}/tokens/multi/{','.join(chunk)}")
+            for t in d.get("data") or []:
+                a = t.get("attributes") or {}
+                if a.get("address"):
+                    out[a["address"]] = float(a.get("total_reserve_in_usd") or 0)
+        return out
 
     async def token_prices(self, mints: list[str]) -> dict[str, float]:
         """Aggregated USD price per mint (/simple/token_price, CoinGecko's cross-market

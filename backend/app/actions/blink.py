@@ -106,8 +106,8 @@ def result_action(base_url: str, report: TradeCheckReport, usd: float) -> dict:
     ]
     j = report.jupiter
     if j and j.sell_usd is not None:
-        where = {"inside": "inside our range", "below": "below our range: go by Jupiter",
-                 "above": "above our range"}.get(j.vs_range or "", "")
+        where = {"inside": "inside our range", "below": "below our pool model, so the figure above is Jupiter's",
+                 "above": "above our pool model; we keep the cautious figure"}.get(j.vs_range or "", "")
         lines.append(f"Jupiter's live quote for the same round trip: {_usd(j.sell_usd)}" + (f" ({where})." if where else "."))
     risky = [f.title for f in report.flags if f.severity in ("high", "medium")]
     if risky:

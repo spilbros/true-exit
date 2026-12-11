@@ -13,6 +13,7 @@ from app.clients.solana_rpc import SolanaRPC
 from app.core.confidence import BAND_LOW
 from app.core.pools import CASH_MINTS
 from app.core.position import analyse_position
+from app.core.confidence import reconcile_with_jupiter
 from app.schemas import Holding, JupiterCheck, PortfolioReport, ReportMeta, range_position
 from app.core import risk
 from app.services.token import JUPITER_FLAG_DIFF_PCT, JUPITER_NOT_TRADABLE, SOLSCAN_TOKEN, load_context
@@ -96,6 +97,8 @@ async def analyse_holding(
             **unsellable,
         )
 
+    if pos is not None and pos.sells[-1].receive_usd <= 0 and quote and quote > 0:
+        pos = None  # our pools pay nothing (e.g. all dropped as dead), yet Jupiter routes it
     if pos is None:
         # No pool we model can buy it, but Jupiter may still route it. Never call a
         # position unsellable when it isn't.
@@ -130,13 +133,17 @@ async def analyse_holding(
         flagged=diff is None or abs(diff) > JUPITER_FLAG_DIFF_PCT,
         vs_range=range_position(quote, full.receive_low_usd, full.receive_high_usd),
     )
+    r = reconcile_with_jupiter(full.receive_usd, full.receive_low_usd, full.receive_high_usd, pos.confidence, quote)
+    if r.reason:
+        pos = pos.model_copy(update={"confidence": r.confidence,
+                                     "confidence_reasons": [*pos.confidence_reasons, r.reason]})
     # Paper value uses the same price the pools were re-centred on, so paper and
     # receive are on the same footing.
     return Holding(
         **base, status="analysed",
-        receive_usd=full.receive_usd, receive_low_usd=full.receive_low_usd, receive_high_usd=full.receive_high_usd,
-        loss_usd=paper - full.receive_usd,
-        loss_pct=(1 - full.receive_usd / paper) * 100 if paper else 0.0,
+        receive_usd=r.estimate, receive_low_usd=r.low, receive_high_usd=r.high,
+        loss_usd=paper - r.estimate,
+        loss_pct=(1 - r.estimate / paper) * 100 if paper else 0.0,
         exit=pos, jupiter=jupiter, flags=flags, checks=report.checks,
     )
 

@@ -1,12 +1,14 @@
 import type { CheckStatus, Confidence, Flag, JupiterCheck, PoolView, RangePosition } from "./api";
 import { esc, pct, signedPct, usd } from "./format";
 
-const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+export const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+const USDT = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
 
 /** jup.ag swap page for a pair. The user signs the swap themselves; we never execute. */
 export function jupiterSwapUrl(side: "buy" | "sell", mint: string): string {
   // Query form verified on jup.ag (10 Dec 2026); the /swap/<a>-<b> path form falls back to USDC -> SOL.
-  const [sell, buy] = side === "sell" ? [mint, USDC] : [USDC, mint];
+  const dollar = mint === USDC ? USDT : USDC; // USDC -> USDC is no swap
+  const [sell, buy] = side === "sell" ? [mint, dollar] : [dollar, mint];
   return `https://jup.ag/swap?sell=${sell}&buy=${buy}`;
 }
 
@@ -27,16 +29,16 @@ export function rangeText(low: number, high: number): string {
 }
 
 const RANGE_CHIP: Record<RangePosition, [string, string, string]> = {
-  inside: ["chip-fine", "inside our range", "Jupiter's live quote falls inside the range we show."],
+  inside: ["chip-fine", "inside our range", "Jupiter's live quote falls inside our pool model's range."],
   below: [
     "chip-loss",
-    "below our range",
-    "Jupiter pays less than the bottom of our range: we are too optimistic on this one. Go by Jupiter's number.",
+    "below our model",
+    "Jupiter pays less than our pool model's range: the model was too optimistic here, so the figure shown is Jupiter's and the range is widened to cover it.",
   ],
   above: [
     "chip-warn",
-    "above our range",
-    "Jupiter pays more than the top of our range: it found depth we don't see (usually concentrated pools). We err on the safe side here.",
+    "above our model",
+    "Jupiter pays more than our pool model's range: it found depth we don't see (usually concentrated pools or private market makers). We keep our more cautious figure and widen the range to cover Jupiter's.",
   ],
 };
 

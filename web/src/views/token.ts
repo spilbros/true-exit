@@ -2,7 +2,7 @@ import { ApiError, api, type PoolView, type TradeCheckReport } from "../api";
 import { SizeChart } from "../chart";
 import { cents, esc, pct, price, short, signedPct, tokens, usd } from "../format";
 import type { Cleanup } from "../main";
-import { checkGrid, confidenceChip, errorBox, flagList, jupiterSwapUrl, metaLine, poolTable, priceSource, rangeChip, rangeText, safePref, skeleton, type SafeBudget, budgetToggle, exitFeePct, feeDominated, limitValue } from "../ui";
+import { checkGrid, confidenceChip, errorBox, flagList, jupiterSwapUrl, metaLine, poolTable, priceSource, rangeChip, rangeText, safePref, skeleton, type SafeBudget, budgetToggle, exitFeePct, feeDominated, limitValue, USDC } from "../ui";
 
 const PRESETS = [100, 500, 1_000, 5_000];
 const DEFAULT_USD = 500;
@@ -221,7 +221,7 @@ function result(r: TradeCheckReport): string {
 
     <div class="mt-8 flex flex-wrap items-center gap-3">
       <a class="btn btn-primary px-4 py-2 text-sm" href="${jupiterSwapUrl("buy", r.token.mint)}" target="_blank" rel="noopener">Buy on Jupiter ↗</a>
-      <span class="text-xs text-muted">Opens jup.ag with USDC → ${esc(r.token.symbol)}. Enter ${usd(c.usd)} there; you sign the swap yourself.</span>
+      <span class="text-xs text-muted">Opens jup.ag with ${r.token.mint === USDC ? "USDT" : "USDC"} → ${esc(r.token.symbol)}. Enter ${usd(c.usd)} there; you sign the swap yourself.</span>
     </div>
   </section>
 

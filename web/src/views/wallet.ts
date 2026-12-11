@@ -149,7 +149,7 @@ function loadingState(wallet: string): string {
 function reportView(r: PortfolioReport): string {
   const analysed = r.holdings.filter((h) => h.status === "analysed" && h.jupiter?.quote_usd != null);
   const jupTotal = analysed.reduce((s, h) => s + h.jupiter!.quote_usd!, 0);
-  const modelTotal = analysed.reduce((s, h) => s + h.receive_usd, 0);
+  const modelTotal = analysed.reduce((s, h) => s + h.jupiter!.model_usd, 0); // the pool model before any Jupiter adjustment
   const jupDiff = jupTotal ? (modelTotal / jupTotal - 1) * 100 : null;
   const holdingYou = r.holding_you.map((m) => r.holdings.find((h) => h.mint === m)!).filter(Boolean);
   const stuck = r.holdings.filter((h) => h.status === "not_tradable" || h.status === "no_route");
@@ -177,8 +177,8 @@ function reportView(r: PortfolioReport): string {
         <dd class="num mt-1 text-xl text-ink">${rangeText(r.receive_low_usd, r.receive_high_usd)}</dd>
       </div>
       <div class="border-t border-rule py-4">
-        <dt class="label" title="Jupiter's live quote for selling each of these positions in full, summed, next to our estimate for the same positions. Cash and blocked tokens are left out.">Jupiter, same ${analysed.length} ${analysed.length === 1 ? "token" : "tokens"}</dt>
-        <dd class="num mt-1 text-xl text-ink">${jupTotal ? `${usd(jupTotal)} <span class="text-base text-muted">vs our ${usd(modelTotal)} (${signedPct(jupDiff)})</span>` : "—"}</dd>
+        <dt class="label" title="Jupiter's live quote for selling each of these positions in full, summed, next to our pool model for the same positions, before we adjust any figure to Jupiter's. Cash and blocked tokens are left out.">Jupiter, same ${analysed.length} ${analysed.length === 1 ? "token" : "tokens"}</dt>
+        <dd class="num mt-1 text-xl text-ink">${jupTotal ? `${usd(jupTotal)} <span class="text-base text-muted">vs our model ${usd(modelTotal)} (${signedPct(jupDiff)})</span>` : "—"}</dd>
         ${analysed.length ? `<dd class="mt-1 text-sm text-muted">${rangeSummary(analysed)}</dd>` : ""}
       </div>
     </dl>
@@ -356,17 +356,17 @@ function rangeSummary(hs: Holding[]): string {
   const below = hs.filter((h) => h.jupiter?.vs_range === "below");
   const above = hs.filter((h) => h.jupiter?.vs_range === "above");
   const names = (xs: Holding[]) => xs.map((h) => `<a class="link" href="#" data-jump="${esc(h.mint)}">${esc(h.symbol)}</a>`).join(", ");
-  let out = `Inside our range on <span class="num text-ink-2">${inside} of ${hs.length}</span>.`;
-  if (below.length) out += ` <span class="loss">We're too high on ${names(below)}</span>: go by Jupiter there.`;
+  let out = `Inside our model's range on <span class="num text-ink-2">${inside} of ${hs.length}</span>.`;
+  if (below.length) out += ` <span class="loss">Our model was too high on ${names(below)}</span>: those use Jupiter's lower number.`;
   if (above.length) out += ` Jupiter pays more on ${names(above)}.`;
   return out;
 }
 
 function quoteLine(q: Pick<SellQuote, "receive_usd" | "jupiter">): string {
   const j = q.jupiter;
-  const model = `Exact estimate <span class="num text-ink">${usd(q.receive_usd)}</span>`;
+  const model = `Our estimate <span class="num text-ink">${usd(q.receive_usd)}</span>`;
   if (!j || j.quote_usd == null) return `${model} · <span class="chip chip-loss">no route on Jupiter</span>`;
   return `${model} · Jupiter quote <span class="num text-ink">${usd(j.quote_usd)}</span>
-    <span class="chip ${j.flagged ? "chip-loss" : "chip-neutral"}">we're ${signedPct(j.diff_pct)}</span> ${rangeChip(j.vs_range)}`;
+    <span class="chip ${j.flagged ? "chip-loss" : "chip-neutral"}" title="Our pool model against Jupiter's quote, before any adjustment.">model ${signedPct(j.diff_pct)}</span> ${rangeChip(j.vs_range)}`;
 }
 

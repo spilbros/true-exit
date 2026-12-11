@@ -12,7 +12,14 @@ import httpx
 
 QUOTE_URL = "https://lite-api.jup.ag/swap/v1/quote"
 USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
-USDC_DECIMALS = 6
+USDT = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"
+USDC_DECIMALS = 6  # USDT has 6 too
+
+
+def settle_mint(mint: str) -> str:
+    """The dollar the quote is taken in: USDC, or USDT when the token is USDC itself
+    (a USDC -> USDC quote has no route). Both are counted at $1."""
+    return USDT if mint == USDC else USDC
 
 
 class JupiterClient:
@@ -55,15 +62,15 @@ class JupiterClient:
     async def sell_quote(self, mint: str, amount: float, decimals: int) -> tuple[float | None, str | None]:
         """USDC for selling `amount` tokens and, when there is none, Jupiter's error code
         (e.g. TOKEN_NOT_TRADABLE, NO_ROUTES_FOUND)."""
-        out, err = await self._quote(mint, USDC, int(amount * 10**decimals))
+        out, err = await self._quote(mint, settle_mint(mint), int(amount * 10**decimals))
         return (out / 10**USDC_DECIMALS if out else None), err
 
     async def sell_quote_usd(self, mint: str, amount: float, decimals: int) -> float | None:
         """USDC received for selling `amount` tokens, or None if Jupiter has no route."""
-        out = await self._out_amount(mint, USDC, int(amount * 10**decimals))
+        out = await self._out_amount(mint, settle_mint(mint), int(amount * 10**decimals))
         return out / 10**USDC_DECIMALS if out else None
 
     async def buy_quote_tokens(self, mint: str, usd: float, decimals: int) -> float | None:
         """Tokens received for `usd` USDC, or None if Jupiter has no route."""
-        out = await self._out_amount(USDC, mint, int(usd * 10**USDC_DECIMALS))
+        out = await self._out_amount(settle_mint(mint), mint, int(usd * 10**USDC_DECIMALS))
         return out / 10**decimals if out else None

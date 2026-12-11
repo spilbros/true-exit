@@ -6,6 +6,9 @@
   their vault accounts. With x*y=k these give Jupiter's quote for a single-pool
   route to the last digit (MAX, NAI: 10 Dec 2026), while CoinGecko's price for the
   same tokens ran 2.5-3.8% high.
+- Concentrated-liquidity pools (Orca Whirlpool, Raydium CLMM): fee rate, active
+  liquidity L and sqrt price, which give the pool's depth around the current price.
+  Meteora DLMM: fee rate only (its depth lives in separate bin-array accounts).
 """
 
 from __future__ import annotations
@@ -28,6 +31,13 @@ RAYDIUM_AMM_V4 = "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8"
 PUMPSWAP = "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA"
 RAYDIUM_CPMM = "CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C"
 CPMM_FEE_DENOMINATOR = 1_000_000
+ORCA_WHIRLPOOL = "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc"
+RAYDIUM_CLMM = "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK"
+METEORA_DLMM = "LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo"
+CLMM_FEE_DENOMINATOR = 1_000_000
+DLMM_FEE_PRECISION = 1_000_000_000
+DLMM_MAX_FEE = 0.10
+Q64 = 2.0 ** 64
 _B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
 
@@ -52,8 +62,10 @@ class PoolLayout:
     base_pending: int = 0  # raw units in the vault that are not liquidity (negative: virtual liquidity)
     quote_pending: int = 0
     pump_canonical: bool = False  # PumpSwap pool with a coin creator: a pump.fun graduate, tiered fees
-    fee_config: str | None = None  # account holding the fee rate (Raydium CPMM AmmConfig)
+    fee_config: str | None = None  # account holding the fee rate (Raydium CPMM / CLMM AmmConfig)
     creator_fee_enabled: bool = False
+    liquidity: int = 0  # concentrated pools: active liquidity L (raw)
+    sqrt_price: float = 0.0  # concentrated pools: sqrt(raw quote per raw base)
 
 
 def parse_cpmm_config(data: bytes, creator_fee_enabled: bool) -> float | None:
@@ -68,6 +80,34 @@ def parse_cpmm_config(data: bytes, creator_fee_enabled: bool) -> float | None:
     return rate / CPMM_FEE_DENOMINATOR
 
 
+def parse_clmm_config(data: bytes) -> float | None:
+    """Swap fee of a Raydium CLMM AmmConfig: trade_fee_rate (u32 at 47) per 1,000,000
+    (raydium-io/raydium-clmm states/config.rs: bump, index u16, owner, protocol_fee_rate u32)."""
+    if len(data) < 51:
+        return None
+    return struct.unpack_from("<I", data, 47)[0] / CLMM_FEE_DENOMINATOR
+
+
+def config_fee(owner: str, data: bytes, creator_fee_enabled: bool) -> float | None:
+    if owner == RAYDIUM_CLMM:
+        return parse_clmm_config(data)
+    return parse_cpmm_config(data, creator_fee_enabled)
+
+
+def dlmm_fee(data: bytes) -> float:
+    """Meteora DLMM LbPair fee: base fee base_factor * bin_step * 10 * 10^power plus the
+    variable fee ((volatility_accumulator * bin_step)^2 * variable_fee_control, rounded up
+    over 1e11), both per 1e9, capped at 10% (MeteoraAg/dlmm-sdk lb_pair state, fee math)."""
+    base_factor, = struct.unpack_from("<H", data, 8)
+    variable_fee_control, = struct.unpack_from("<I", data, 16)
+    power = data[38]
+    volatility, = struct.unpack_from("<I", data, 40)
+    bin_step, = struct.unpack_from("<H", data, 80)
+    base = base_factor * bin_step * 10 * 10 ** power
+    variable = ((volatility * bin_step) ** 2 * variable_fee_control + 99_999_999_999) // 100_000_000_000
+    return min((base + variable) / DLMM_FEE_PRECISION, DLMM_MAX_FEE)
+
+
 def parse_pool_account(owner: str, data: bytes) -> PoolLayout | None:
     """Vault and mint addresses of a constant-product pool account, or None for other programs.
 
@@ -80,6 +120,15 @@ def parse_pool_account(owner: str, data: bytes) -> PoolLayout | None:
     vault0 72, vault1 104, mint0 168, mint1 200, then protocol/fund fees per token
     (u64) at 341/349 and 357/365, enable_creator_fee 390, creator fees 397/405. The
     swap curve runs on vault minus all three fee buckets (vault_amount_without_fee).
+    Orca Whirlpool (orca-so/whirlpools state/whirlpool.rs): tick_spacing u16 41,
+    fee_rate u16 45 (per 1e6), liquidity u128 49, sqrt_price u128 (Q64.64) 65,
+    mint A 101, vault A 133, mint B 181, vault B 213.
+    Raydium CLMM (raydium-io/raydium-clmm states/pool.rs): amm_config 9, mint0 73,
+    mint1 105, vault0 137, vault1 169, liquidity u128 237, sqrt_price_x64 253.
+    Meteora DLMM (LbPair): fee parameters (see dlmm_fee), token X mint 88, Y mint 120,
+    reserve X 152, reserve Y 184.
+    Checked on live BONK pools, 11 Dec 2026: mints and vaults match, fee rates 0.05%
+    and 1% (Whirlpool), 0.25% (CLMM), 0.20% (DLMM).
     """
     key = lambda o: b58encode(data[o:o + 32])
     u64 = lambda o: struct.unpack_from("<Q", data, o)[0]
@@ -99,6 +148,16 @@ def parse_pool_account(owner: str, data: bytes) -> PoolLayout | None:
                           base_pending=u64(341) + u64(357) + u64(397),
                           quote_pending=u64(349) + u64(365) + u64(405),
                           fee_config=key(8), creator_fee_enabled=bool(data[390]))
+    u128 = lambda o: int.from_bytes(data[o:o + 16], "little")
+    if owner == ORCA_WHIRLPOOL and len(data) >= 245:
+        return PoolLayout(owner, key(101), key(181), key(133), key(213),
+                          fee=struct.unpack_from("<H", data, 45)[0] / CLMM_FEE_DENOMINATOR,
+                          liquidity=u128(49), sqrt_price=u128(65) / Q64)
+    if owner == RAYDIUM_CLMM and len(data) >= 269:
+        return PoolLayout(owner, key(73), key(105), key(137), key(169), fee_config=key(9),
+                          liquidity=u128(237), sqrt_price=u128(253) / Q64)
+    if owner == METEORA_DLMM and len(data) >= 216:
+        return PoolLayout(owner, key(88), key(120), key(152), key(184), fee=dlmm_fee(data))
     return None
 
 
@@ -111,6 +170,11 @@ class Reserves:
     fee: float | None
     program: str
     pump_canonical: bool = False
+    # Concentrated pools with active liquidity: the virtual constant-product reserves
+    # that L and sqrt price imply at the current price (x = L/sqrtP, y = L*sqrtP).
+    # base/quote above stay the real vault balances, the most the pool can pay out.
+    virtual_base: float = 0.0
+    virtual_quote: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -202,7 +266,7 @@ class SolanaRPC:
         return out
 
     async def pool_reserves(self, pools: list[str]) -> dict[str, Reserves]:
-        """Live reserves of the constant-product pools among `pools` (two batched calls).
+        """Live reserves of the pools among `pools` whose program we read (two batched calls).
 
         Pools of other programs, and any read that fails, are simply left out: the
         caller keeps CoinGecko's snapshot for them.
@@ -243,11 +307,16 @@ class SolanaRPC:
                     quote = max(q_raw - lay.quote_pending, 0) / 10 ** q_dec
                     fee = lay.fee
                     if lay.fee_config:
-                        fee = parse_cpmm_config(config_data.get(lay.fee_config, b""), lay.creator_fee_enabled)
+                        fee = config_fee(lay.program, config_data.get(lay.fee_config, b""), lay.creator_fee_enabled)
+                    v_base = v_quote = 0.0
+                    if lay.liquidity and lay.sqrt_price:
+                        v_base = lay.liquidity / lay.sqrt_price / 10 ** b_dec
+                        v_quote = lay.liquidity * lay.sqrt_price / 10 ** q_dec
                     if base > 0 and quote > 0:
-                        out[addr] = [lay.base_mint, lay.quote_mint, base, quote, fee, lay.program, lay.pump_canonical]
+                        out[addr] = [lay.base_mint, lay.quote_mint, base, quote, fee, lay.program,
+                                     lay.pump_canonical, v_base, v_quote]
                 return out
-            raw = await self._cached("rpc:reserves:v3:" + ",".join(sorted(pools)), TTL_RESERVES, fetch)
+            raw = await self._cached("rpc:reserves:v4:" + ",".join(sorted(pools)), TTL_RESERVES, fetch)
             return {a: Reserves(*v) for a, v in (raw or {}).items()}
         except (httpx.HTTPError, KeyError, TypeError, ValueError, struct.error):
             return {}

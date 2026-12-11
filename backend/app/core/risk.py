@@ -56,7 +56,25 @@ class RiskReport:
             self.checks[check] = "flagged" if flag and flag.severity != "info" else "ok"
 
 
-def authority_flags(info: dict | None, report: RiskReport) -> None:
+# Regulated stablecoins keep mint and freeze authority by design (issuance, court
+# orders); on them it is a fact worth knowing, not a rug signal.
+ISSUER_STABLECOINS = {
+    "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v": "Circle",  # USDC
+    "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB": "Tether",  # USDT
+    "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo": "Paxos",  # PYUSD
+}
+
+
+def authority_flags(info: dict | None, report: RiskReport, mint: str | None = None) -> None:
+    issuer = ISSUER_STABLECOINS.get(mint or "")
+    if issuer and info is not None and "yes" in (info.get("mint_authority"), info.get("freeze_authority")):
+        report._record("mint_authority", RiskFlag(
+            "mint_authority", "info", "Issuer-controlled stablecoin",
+            f"{issuer} can create new tokens and freeze wallets by design, as regulated "
+            "stablecoins do. Normal for this token, not a rug signal.",
+        ))
+        report.checks["freeze_authority"] = "ok"
+        return
     if info is None:
         report.checks["mint_authority"] = report.checks["freeze_authority"] = "unavailable"
         return
@@ -222,9 +240,10 @@ def assess(
     now: datetime,
     transfer_fee_bps: int | None = None,
     transfer_fee_adjustable: bool = False,
+    mint: str | None = None,
 ) -> RiskReport:
     report = RiskReport()
-    authority_flags(info, report)
+    authority_flags(info, report, mint)
     holder_flags(holders, wallet, report)
     liquidity_flags(exit_liquidity_usd, has_market_price, report)
     liquidity_removal_flags(events_by_pool, tracked_liquidity_usd, now, report)

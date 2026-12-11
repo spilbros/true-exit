@@ -1,10 +1,15 @@
 """On-chain constant-product reserves: account parsing and how they replace CoinGecko's snapshot."""
 
 import struct
+
+import pytest
 from dataclasses import replace
 
-from app.clients.solana_rpc import PUMPSWAP, RAYDIUM_AMM_V4, Reserves, b58encode, parse_pool_account
-from app.core.exit_model import Pool
+from app.clients.solana_rpc import (
+    METEORA_DLMM, ORCA_WHIRLPOOL, PUMPSWAP, RAYDIUM_AMM_V4, RAYDIUM_CLMM, Reserves, b58encode,
+    parse_clmm_config, parse_pool_account,
+)
+from app.core.exit_model import Pool, optimal_split, pool_output_usd
 from app.core.pools import BuiltPool, onchain_price_usd, reconcile_prices, with_onchain_reserves
 
 SOL = "So11111111111111111111111111111111111111112"
@@ -41,7 +46,64 @@ def test_parse_pumpswap():
 
 
 def test_other_programs_are_ignored():
-    assert parse_pool_account("whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc", bytes(800)) is None
+    assert parse_pool_account("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", bytes(800)) is None
+
+
+def test_parse_orca_whirlpool():
+    d = bytearray(653)
+    struct.pack_into("<H", d, 45, 500)  # 0.05%, the BONK/SOL pool on 11 Dec 2026
+    d[49:65] = (350_598_082_759_476).to_bytes(16, "little")
+    d[65:81] = (int(55.43 * 2**64)).to_bytes(16, "little")
+    d[101:133], d[133:165], d[181:213], d[213:245] = key(1), key(2), key(3), key(4)
+    lay = parse_pool_account(ORCA_WHIRLPOOL, bytes(d))
+    assert lay.fee == 0.0005 and lay.liquidity == 350_598_082_759_476
+    assert abs(lay.sqrt_price - 55.43) < 1e-9
+    assert (lay.base_mint, lay.base_vault, lay.quote_mint, lay.quote_vault) == tuple(b58encode(key(i)) for i in (1, 2, 3, 4))
+
+
+def test_parse_raydium_clmm_and_its_config():
+    d = bytearray(1544)
+    d[9:41], d[73:105], d[105:137], d[137:169], d[169:201] = key(9), key(1), key(2), key(3), key(4)
+    d[237:253] = (9_247_508_072_275).to_bytes(16, "little")
+    d[253:269] = (2**64 * 3).to_bytes(16, "little")
+    lay = parse_pool_account(RAYDIUM_CLMM, bytes(d))
+    assert lay.fee is None and lay.fee_config == b58encode(key(9)) and lay.sqrt_price == 3.0
+    assert (lay.base_mint, lay.quote_mint, lay.base_vault, lay.quote_vault) == tuple(b58encode(key(i)) for i in (1, 2, 3, 4))
+    cfg = bytearray(117)
+    struct.pack_into("<I", cfg, 47, 2500)
+    assert parse_clmm_config(bytes(cfg)) == 0.0025
+
+
+def test_parse_meteora_dlmm_fee():
+    d = bytearray(904)
+    struct.pack_into("<H", d, 8, 2500)  # base_factor
+    struct.pack_into("<H", d, 80, 80)  # bin_step: 2500 * 80 * 10 / 1e9 = 0.2%
+    d[88:120], d[120:152], d[152:184], d[184:216] = key(1), key(2), key(3), key(4)
+    lay = parse_pool_account(METEORA_DLMM, bytes(d))
+    assert abs(lay.fee - 0.002) < 1e-12 and lay.liquidity == 0
+    struct.pack_into("<I", d, 16, 7_500)  # variable_fee_control
+    struct.pack_into("<I", d, 40, 10_000)  # volatility_accumulator
+    assert parse_pool_account(METEORA_DLMM, bytes(d)).fee > 0.002
+
+
+def test_capped_pool_pays_no_more_than_it_holds():
+    deep = Pool("p", "orca", 1_000_000, 1_000_000, 1.0, 0.0, True, quote_cap=1_000)
+    assert pool_output_usd(deep, 10) == pytest.approx(10, rel=1e-4)  # small sell: virtual depth
+    assert pool_output_usd(deep, 50_000) == 1_000  # large sell: capped
+    other = Pool("q", "raydium", 10_000, 10_000, 1.0, 0.0)
+    split = optimal_split([deep, other], 20_000)
+    assert split.amounts[0] < 1_100 and split.output_usd > 1_000  # the rest goes to the other pool
+
+
+def test_concentrated_pool_gets_active_depth_and_real_liquidity():
+    snap = built("w", "orca", 1_000, 1_000, concentrated=True)  # $60/token, CoinGecko's 50/50 guess
+    r = Reserves(MINT, SOL, 2_000.0, 50.0, 0.0005, ORCA_WHIRLPOOL, virtual_base=100_000.0, virtual_quote=100_000.0)
+    (b,) = with_onchain_reserves([snap], {"w": r}, MINT)
+    assert b.onchain and b.fee_source == "on-chain" and b.pool.fee == 0.0005
+    assert b.pool.quote_cap == 50.0 and b.pool.liquidity_usd == pytest.approx((2_000 + 50) * 60)
+    assert b.spot_price_usd == pytest.approx(60.0)
+    (c,) = reconcile_prices([b], 66.0)  # re-centred like x*y=k: L kept, cap kept
+    assert c.pool.token_reserve * c.pool.quote_reserve == pytest.approx(1e10) and c.pool.quote_cap == 50.0
 
 
 def built(address, dex, tok, quote, concentrated=False):
@@ -111,3 +173,20 @@ def test_thin_pair_token_caps_or_drops_the_pool():
     assert abs(capped.spot_price_usd - via_pool(1_400).spot_price_usd) < 1e-12
     deep = via_pool(900_000)  # under LIQUID_VIA_USD, but plenty outside: untouched
     assert cap_by_via_depth([deep])[0].pool.quote_reserve == 10.0
+
+
+def test_pool_pricing_its_pair_token_off_itself_is_dropped():
+    from app.core.pools import build_pools
+
+    def pool(addr, quote_mint, tok_bal, q_bal, q_price, tok_in_quote):
+        return {"attributes": {"address": addr, "base_token_balance": tok_bal, "quote_token_balance": q_bal,
+                               "quote_token_price_usd": q_price, "base_token_price_quote_token": tok_in_quote,
+                               "name": "X / Y"},
+                "relationships": {"dex": {"data": {"id": "raydium-clmm"}},
+                                  "base_token": {"data": {"id": f"solana_{MINT}"}},
+                                  "quote_token": {"data": {"id": f"solana_{quote_mint}"}}}}
+    junk = "JunkMint1111111111111111111111111111111111"
+    # 301 of the token against $13.9M of a pair token priced off this very pool (IOTA / SOL)
+    built_pools = build_pools([pool("a", junk, 301, 968_800_000, 0.01434, 46_000),
+                               pool("b", SOL, 1_000, 60_000, 1.0, 60.0)], MINT)
+    assert [b.pool.address for b in built_pools] == ["b"]

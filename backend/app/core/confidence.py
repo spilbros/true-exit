@@ -67,6 +67,14 @@ class Assessment:
     high_usd: float
     reasons: tuple[str, ...]
     approx_share: float  # share of output routed through CLMM/DLMM or two-hop pools
+    # The part of the band that is reference-price error (output-weighted). It cancels in
+    # a round trip, where the buy and the sell-back meet the same price.
+    price_lo: float = 0.0
+
+
+def price_band(b: BuiltPool) -> tuple[float, float]:
+    """The reference-price part of a pool's band."""
+    return BAND_PRICE_ONCHAIN if b.onchain and not b.pool.concentrated else BAND_PRICE
 
 
 def band(b: BuiltPool, size_to_liquidity: float) -> tuple[float, float]:
@@ -107,6 +115,7 @@ def assess(
     bands = [band(b, ratio) for b in pools]
     lo = sum(o / total * bd[0] for bd, o in zip(bands, outs))
     hi = sum(o / total * bd[1] for bd, o in zip(bands, outs))
+    price_lo = sum(o / total * price_band(b)[0] for b, o in zip(pools, outs))
     approx = sum(o for b, o in zip(pools, outs) if b.two_hop or b.pool.concentrated) / total
 
     reasons: list[str] = []
@@ -134,4 +143,45 @@ def assess(
     # Selling returns at most the on-screen value, give or take the price error.
     cap = paper_usd * (1 + BAND_PRICE[1]) if paper_usd > 0 else math.inf
     high_usd = min(output_usd * (1 + hi), cap)
-    return Assessment(confidence, output_usd * (1 + lo), max(high_usd, output_usd), tuple(reasons), approx)
+    return Assessment(confidence, output_usd * (1 + lo), max(high_usd, output_usd), tuple(reasons), approx, price_lo)
+
+
+# Beyond this gap between our estimate and an out-of-range Jupiter quote, confidence is low.
+JUPITER_GAP_LOW_PCT = 3.0
+_WEAKER: dict[Confidence, Confidence] = {"high": "medium", "medium": "low", "low": "low"}
+
+
+@dataclass(frozen=True)
+class Reconciled:
+    estimate: float
+    low: float
+    high: float
+    confidence: Confidence
+    reason: str | None  # None: Jupiter's quote fell inside our range, nothing changed
+
+
+def reconcile_with_jupiter(
+    estimate: float, low: float, high: float, confidence: Confidence, quote: float | None
+) -> Reconciled:
+    """Never show a range that excludes the live Jupiter quote next to it.
+
+    When the quote falls outside our range, the range is widened to cover it, the
+    headline becomes the more cautious of the two numbers, and confidence drops (to
+    low beyond JUPITER_GAP_LOW_PCT). The raw model figure stays in JupiterCheck.model_usd,
+    and the accuracy page scores the raw model.
+    """
+    if quote is None or estimate <= 0 or low <= quote <= high:
+        return Reconciled(estimate, low, high, confidence, None)
+    gap = abs(quote / estimate - 1) * 100
+    if quote > high:  # we were cautious: only a large gap says the model missed something
+        conf = _WEAKER[confidence] if gap > JUPITER_GAP_LOW_PCT else confidence
+    else:  # we promised more than Jupiter pays
+        conf = "low" if gap > JUPITER_GAP_LOW_PCT else _WEAKER[confidence]
+    return Reconciled(
+        estimate=min(estimate, quote),
+        low=min(low, quote),
+        high=max(high, quote),
+        confidence=conf,
+        reason=f"Our pool model and Jupiter's live quote differ by {gap:.1f}%: "
+               "showing the more cautious figure, with a range that covers both.",
+    )

@@ -108,3 +108,16 @@ def test_onchain_constant_product_pools_get_the_narrower_price_band():
     _, live = run([replace(pool, onchain=True)], 100)
     assert live.low_usd > snap.low_usd and live.high_usd < snap.high_usd
     assert live.low_usd == pytest.approx(split.output_usd * (1 + confidence.BAND_PRICE_ONCHAIN[0]), rel=1e-3)
+
+
+def test_jupiter_outside_our_range_widens_it_and_takes_the_cautious_figure():
+    r = confidence.reconcile_with_jupiter(100.0, 98.0, 101.0, "high", 99.0)
+    assert r.reason is None and (r.estimate, r.low, r.high, r.confidence) == (100.0, 98.0, 101.0, "high")
+    below = confidence.reconcile_with_jupiter(100.0, 98.0, 101.0, "high", 94.0)  # we promised 6% too much
+    assert (below.estimate, below.low, below.high, below.confidence) == (94.0, 94.0, 101.0, "low")
+    assert "6.0%" in below.reason
+    above = confidence.reconcile_with_jupiter(100.0, 98.0, 101.0, "high", 102.0)  # we're 2% cautious
+    assert (above.estimate, above.low, above.high, above.confidence) == (100.0, 98.0, 102.0, "high")
+    assert confidence.reconcile_with_jupiter(100.0, 98.0, 101.0, "medium", None).reason is None
+    far_above = confidence.reconcile_with_jupiter(100.0, 98.0, 101.0, "high", 110.0)
+    assert far_above.confidence == "medium" and far_above.estimate == 100.0
