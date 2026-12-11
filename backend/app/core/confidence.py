@@ -21,6 +21,8 @@ Jupiter / model - 1 measured with scripts/accuracy.py (58 tokens x 5 sizes,
 - The upper end is capped at the paper value plus the price band: Jupiter can
   pay more than the paper value when CoinGecko's price lags.
 - Calibrated on one sample, checked on two holdout samples of different tokens.
+  Recalibrated 11 Dec 2026 after on-chain reserves (BAND_PRICE_ONCHAIN, slopes) on a
+  liquidity-stratified run; the published run uses different tokens (--offset).
 - Two-hop routes: the second hop is not modelled; few in the sample, band kept
   wide.
 """
@@ -37,8 +39,12 @@ from app.core.pools import BuiltPool
 Confidence = Literal["high", "medium", "low"]
 
 BAND_PRICE = (-0.02, 0.015)  # reference-price error, applies to every pool
-CP_DEPTH_SLOPE = (0.05, 0.04)  # extra (downside, upside) per unit of size / liquidity
-CONCENTRATED_DEPTH_SLOPE = 1.5  # extra upside per unit of size / liquidity
+# Constant-product pools read on-chain: reserves and fee are exact, the reference price is
+# their own, so only quote timing and SOL conversion remain (calibrated 11 Dec 2026 on a
+# 98-token run stratified by liquidity: 99% in range, median width 3.7% -> 2.3%).
+BAND_PRICE_ONCHAIN = (-0.0125, 0.0075)
+CP_DEPTH_SLOPE = (0.08, 0.05)  # extra (downside, upside) per unit of size / liquidity
+CONCENTRATED_DEPTH_SLOPE = 2.5  # extra upside per unit of size / liquidity
 # A sell larger than all the liquidity CoinGecko reports: the snapshot misses depth
 # Jupiter can reach (seen 2-400x off), so the upper end is left at the paper value.
 OVERSIZED_RATIO = 1.0
@@ -76,6 +82,8 @@ def band(b: BuiltPool, size_to_liquidity: float) -> tuple[float, float]:
         return min(lo, BAND_TWO_HOP[0]), max(hi, BAND_TWO_HOP[1])
     if b.pool.concentrated:
         return lo, hi + CONCENTRATED_DEPTH_SLOPE * size_to_liquidity
+    if b.onchain:
+        lo, hi = BAND_PRICE_ONCHAIN
     return lo - CP_DEPTH_SLOPE[0] * size_to_liquidity, hi + CP_DEPTH_SLOPE[1] * size_to_liquidity
 
 

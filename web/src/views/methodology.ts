@@ -30,8 +30,8 @@ const LIMITS: string[] = [
   "Classic pools (Raydium AMM v4 and CPMM, PumpSwap) are read from the blockchain at request time. Other pools use CoinGecko snapshots, refreshed every minute or so, and can move between the snapshot and your sell.",
   "Concentrated-liquidity pools (CLMM, DLMM) hold liquidity in price ranges that CoinGecko doesn't report. We model them as if the balances were spread evenly, cap them at what the pool actually holds, and widen the range upward.",
   "Jupiter is a quote, not a filled trade. It is the closest thing to what you would get, but it can change in seconds and it doesn't route through every pool.",
-  "The accuracy sample comes from active pools (top volume and trending). Tokens with no trades for days are scored less, and are marked low confidence in the product.",
-  "The ranges were tuned on earlier runs of the same harness and checked on later runs the model had not seen. The range for thin intermediate tokens rests on only 9 tokens so far.",
+  "The accuracy sample comes from active pools (top volume and trending), drawn in turn from thin, mid and deep pools; thin ones run out first, so the table by liquidity shows how many there were. Tokens with no trades for days are scored less, and are marked low confidence in the product.",
+  "The ranges were last tuned on 11 Dec 2026 on one run and checked on a run of different tokens, the one published here. The range for thin intermediate tokens rests on only 9 tokens so far.",
   "Liquidity-removal history is only tracked for PumpSwap pools. Other DEXes show that check as unavailable rather than as passed.",
   "Jupiter keeps its own list of tokens it won't trade. We only learn about it from its answer, and show those positions as blocked.",
 ];
@@ -90,7 +90,7 @@ function renderAccuracy(box: HTMLElement, a: Accuracy): void {
   box.innerHTML = `
     <h2 class="font-display text-2xl font-semibold">Accuracy</h2>
     <p class="mt-3 text-ink-2">
-      ${a.counts.tokens} Solana tokens from CoinGecko's top-volume and trending pools, each sold at
+      ${a.counts.tokens} Solana tokens from CoinGecko's top-volume and trending pools, taken in turn from pools under $50K, $50K–500K and over $500K of liquidity, each sold at
       ${a.method.sizes_usd.map(sizeLabel).join(", ")}: ${a.counts.sells} sells.
       For each one we compare what our model says you'd get with Jupiter's live quote for the same amount, taken seconds later.
     </p>
@@ -276,9 +276,9 @@ function modelSection(): string {
         <p>The same split, run in reverse with a bisection search, gives the largest sell that stays within a 1%, 3% or 5% loss. <em>Max safe size</em> on a token page is the same search over a round trip: the largest buy whose entry plus a later exit, both at today's price and liquidity, loses at most that much in total.</p>`)}
       ${step(6, "Put a range on it", `<p>Each pool adds its own error band, weighted by how much of the sell it takes:</p>
         <ul class="list-disc space-y-1 pl-5 text-sm">
-          <li>every pool: −2% / +1.5% for price error between data sources;</li>
-          <li>classic pools: widened by 5% down and 4% up per unit of sell size ÷ pool liquidity;</li>
-          <li>concentrated pools: upside widened by 1.5× sell size ÷ liquidity (hidden ranges usually pay more, not less);</li>
+          <li>every pool: −2% / +1.5% for price error between data sources; classic pools read on-chain, whose reserves and price are exact: −1.25% / +0.75%;</li>
+          <li>classic pools: widened by 8% down and 5% up per unit of sell size ÷ pool liquidity;</li>
+          <li>concentrated pools: upside widened by 2.5× sell size ÷ liquidity (hidden ranges usually pay more, not less);</li>
           <li>routed via a liquid token: −5% / +12%; via a thin one (under $1M of its own liquidity): −25% / +3%.</li>
         </ul>
         <p>The top of the range never goes above the paper value plus 1.5%. Confidence is <em>high</em> when 90% or more of the money comes from classic pools, <em>medium</em> otherwise, and <em>low</em> when inputs are missing: no trades in 24 hours, or a sell bigger than all the liquidity CoinGecko sees (range at least ±25%).</p>`)}

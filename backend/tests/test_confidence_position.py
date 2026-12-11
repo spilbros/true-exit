@@ -29,11 +29,13 @@ def test_constant_product_route_is_high_confidence_with_tight_range():
 
 
 def test_concentrated_or_two_hop_route_lowers_confidence_and_widens_range():
-    split, a = run([bp(1_000_000, 100_000, concentrated=True)], 100_000)  # ~9% loss, below the paper cap
+    split, a = run([bp(1_000_000, 100_000, concentrated=True)], 100_000)  # ~9% loss
     assert a.confidence == "medium" and a.approx_share == pytest.approx(1.0)
     ratio = 10_000 / 200_000
     hi = confidence.BAND_PRICE[1] + confidence.CONCENTRATED_DEPTH_SLOPE * ratio
-    assert a.high_usd == pytest.approx(split.output_usd * (1 + hi))
+    cap = 10_000 * (1 + confidence.BAND_PRICE[1])  # never above paper value plus the price band
+    assert a.high_usd == pytest.approx(min(split.output_usd * (1 + hi), cap))
+    assert a.high_usd > split.output_usd * (1 + confidence.BAND_PRICE[1])
     _, a2 = run([bp(1_000_000, 100_000, via=PUMP)], 10_000)
     assert a2.confidence == "medium"
     assert any("intermediate" in r for r in a2.reasons)
@@ -46,7 +48,8 @@ def test_concentrated_upside_grows_with_size_relative_to_liquidity():
         split, a = run(pools, amount)
         widths.append(a.high_usd / split.output_usd - 1)
     assert widths[0] < widths[1] < widths[2]
-    assert widths[0] == pytest.approx(confidence.BAND_PRICE[1], abs=0.001)  # tiny sell: price band only
+    # tiny sell: price band plus a sliver of depth term
+    assert widths[0] == pytest.approx(confidence.BAND_PRICE[1] + confidence.CONCENTRATED_DEPTH_SLOPE * 100 / 200_000, abs=1e-6)
 
 
 def test_oversized_sell_is_low_confidence_up_to_paper_value():
@@ -96,3 +99,12 @@ def test_analyse_position_is_consistent():
 
 def test_analyse_position_without_pools():
     assert analyse_position([], 100, has_market_price=True, volume_24h_usd=None) is None
+
+
+def test_onchain_constant_product_pools_get_the_narrower_price_band():
+    from dataclasses import replace
+    pool = bp(1_000_000, 100_000)
+    split, snap = run([pool], 100)
+    _, live = run([replace(pool, onchain=True)], 100)
+    assert live.low_usd > snap.low_usd and live.high_usd < snap.high_usd
+    assert live.low_usd == pytest.approx(split.output_usd * (1 + confidence.BAND_PRICE_ONCHAIN[0]), rel=1e-3)

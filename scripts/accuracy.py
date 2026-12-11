@@ -47,7 +47,7 @@ USDC_DECIMALS = 6
 SIZES_USD = (20, 100, 1_000, 5_000, 20_000)
 MIN_POOL_RESERVE_USD = 5_000  # skip sample pools thinner than this: nothing to measure
 SKIP_MINTS = CASH_MINTS | INTERMEDIATE_MINTS
-PAGES = 8  # 20 pools per page from each listing
+PAGES = 10  # 20 pools per page from each listing
 
 
 @dataclass
@@ -96,25 +96,33 @@ def _token_of(pool: dict) -> str | None:
 
 
 async def sample_tokens(cg: CoinGeckoClient, limit: int, offset: int = 0) -> list[str]:
-    """Distinct non-cash tokens from top-volume and trending Solana pools, interleaved
-    so the sample mixes large caps with smaller, newer tokens."""
+    """Distinct non-cash tokens from top-volume and trending Solana pools, stratified by
+    the listed pool's liquidity (under $50K, $50K-500K, over $500K) and taken round-robin,
+    so thin tokens, the ones TrueExit exists for, are about a third of the sample instead
+    of whatever share the listings happen to have."""
     sources = [
         ("/networks/solana/pools", {"page": p, "sort": "h24_volume_usd_desc"}) for p in range(1, PAGES + 1)
     ] + [("/networks/solana/trending_pools", {"page": p}) for p in range(1, PAGES + 1)]
     pages = await asyncio.gather(*(cg._get(path, params) for path, params in sources))
     top = [p for d in pages[:PAGES] for p in d["data"]]
     trending = [p for d in pages[PAGES:] for p in d["data"]]
-    out: list[str] = []
+    buckets: list[list[str]] = [[], [], []]
+    seen: set[str] = set()
     for i in range(max(len(top), len(trending))):
         for lst in (top, trending):
             if i >= len(lst):
                 continue
             p = lst[i]
-            if float(p["attributes"].get("reserve_in_usd") or 0) < MIN_POOL_RESERVE_USD:
+            reserve = float(p["attributes"].get("reserve_in_usd") or 0)
+            if reserve < MIN_POOL_RESERVE_USD:
                 continue
             mint = _token_of(p)
-            if mint and mint not in out:
-                out.append(mint)
+            if mint and mint not in seen:
+                seen.add(mint)
+                buckets[0 if reserve < 50_000 else 1 if reserve < 500_000 else 2].append(mint)
+    out: list[str] = []
+    for i in range(max(len(b) for b in buckets)):
+        out.extend(b[i] for b in buckets if i < len(b))
     return out[offset : offset + limit]
 
 
@@ -366,11 +374,11 @@ def build_summary(run: dict) -> dict:
     return {
         "created": run["created"],
         "method": {
-            "sample": "Distinct tokens from CoinGecko's top-volume and trending Solana pools, interleaved.",
+            "sample": "Distinct tokens from CoinGecko's top-volume and trending Solana pools, taken in turn from pools under $50K, $50K-500K and over $500K of liquidity until each list runs out.",
             "sizes_usd": list(run["sizes_usd"]),
             "reference": "Jupiter lite-api /swap/v1/quote, token -> USDC, same token amount, seconds after the CoinGecko snapshot.",
             "error": "model / Jupiter - 1; positive means the model promised more than Jupiter pays.",
-            "tuning": "The error bands were set on earlier runs; this run was not used to tune them.",
+            "tuning": "The error bands were last set on a separate run of different tokens (11 Dec 2026); this run was not used to tune them.",
             "unsellable_rule": f"Not scored when both the model and Jupiter return under {UNSELLABLE_SHARE:.0%} of paper value.",
         },
         "counts": {

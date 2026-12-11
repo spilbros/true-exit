@@ -27,18 +27,17 @@ Built for the [CoinGecko x Superteam hackathon](https://superteam.fun/earn/listi
 
 ## How accurate is it
 
-`scripts/accuracy.py` samples tokens from CoinGecko's top-volume and trending Solana pools, sells $20, $100, $1k, $5k and $20k of each through the model, and asks Jupiter for a live quote on the same amount seconds later. The latest published run (11 Dec 2026, 100 tokens, 455 scored sells; the error bands were not tuned on it):
+`scripts/accuracy.py` samples tokens from CoinGecko's top-volume and trending Solana pools, sells $20, $100, $1k, $5k and $20k of each through the model, and asks Jupiter for a live quote on the same amount seconds later. The latest published run (11 Dec 2026, 85 tokens, 379 scored sells) uses different tokens from the run the error bands were tuned on. The sample is drawn in turn from thin (under $50K), mid and deep pools:
 
 | | Jupiter inside our range | Median error |
 |---|---|---|
-| All sells | 94% | 0.32% |
-| $20 sells | 95% | 0.20% |
-| $20k sells | 90% | 1.08% |
-| High confidence | 99% | 0.12% |
+| All sells | 97% | 0.31% |
+| $20k sells | 96% | 1.25% |
+| Tokens under $50K liquidity | 98% | 0.31% |
+| Constant-product pools (read on-chain) | 100% | 0.15% |
+| High confidence | 100% | 0.15% |
 
-Most misses are on the safe side (19 of 27): Jupiter pays more than the top of our range on concentrated pools, whose hidden depth we under-count.
-
-The previous run (10 Dec, before on-chain reserves) had a 0.52% median error. Reading classic pools on-chain and converting SOL at CoinGecko's aggregated price cut it to 0.32%, and to 0.12% on high-confidence estimates. Example: for MAX, x·y=k on the Raydium vaults gives 43.4437 SOL, the same as Jupiter's quote to the last digit, while CoinGecko's pool snapshot valued SOL 3.7% too high.
+Median range width is 3.8%. On 10 Dec, before on-chain reserves, the median error was 0.52%: CoinGecko's pool snapshots valued SOL up to 3.7% too high, and the model inherited the gap. Reading Raydium (AMM v4, CPMM) and PumpSwap pools from their accounts fixed it. For MAX, x·y=k on the Raydium vaults gives 43.4437 SOL, the same as Jupiter's quote to the last digit.
 
 Breakdown by pool type and confidence, the largest misses, and every row: [methodology page](https://trueexit.bucovskij.xyz/methodology), raw data in [`backend/app/accuracy/latest.json`](backend/app/accuracy/latest.json).
 
