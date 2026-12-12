@@ -52,7 +52,7 @@ export class SizeChart {
         borderDash: s.dashed ? [4, 4] : [],
         pointRadius: 0,
         pointHoverRadius: 4,
-        tension: 0.25,
+        tension: 0, // straight segments between modelled points: a smoothed line can overshoot them
       };
     });
     datasets.push({

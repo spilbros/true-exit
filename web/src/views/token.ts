@@ -1,5 +1,5 @@
 import { ApiError, api, type PoolView, type TradeCheckReport } from "../api";
-import { SizeChart } from "../chart";
+import { SizeChart, interpolate } from "../chart";
 import { cents, esc, lossText, parseAmount, pct, price, sev, short, validAmount, tokens, usd } from "../format";
 import type { Cleanup } from "../main";
 import { checkGrid, confidenceChip, errorBox, flagList, gapText, jupiterSwapUrl, metaLine, poolTable, priceSource, rangeChip, rangeText, safePref, skeleton, type SafeBudget, budgetToggle, exitFeePct, feeDominated, limitValue, USDC } from "../ui";
@@ -65,15 +65,17 @@ export function renderToken(view: HTMLElement, mint: string): Cleanup {
       chart = null;
       body.innerHTML = result(r);
       if (r.check) {
+        const roundTrip = r.check.curve.map((p) => ({ x: p.usd, y: p.round_trip_pct }));
         chart = new SizeChart(
           body.querySelector("canvas")!,
           [
-            { label: "round trip", points: r.check.curve.map((p) => ({ x: p.usd, y: p.round_trip_pct })), color: "loss", fill: true },
+            { label: "round trip", points: roundTrip, color: "loss", fill: true },
             { label: "getting in", points: r.check.curve.map((p) => ({ x: p.usd, y: p.entry_loss_pct })), color: "muted", dashed: true },
           ],
           "buy size",
         );
-        chart.setMarker(r.check.usd, r.check.round_trip_pct);
+        // The curve is the pool model; the headline may be Jupiter's, so the dot sits on the curve.
+        chart.setMarker(r.check.usd, interpolate(roundTrip, r.check.usd));
       }
     } catch (e) {
       if ((e as Error).name === "AbortError") return;

@@ -49,15 +49,21 @@ export function renderWallet(view: HTMLElement, wallet: string): Cleanup {
     scope.querySelectorAll<HTMLButtonElement>("[data-row]").forEach((btn) => {
       btn.addEventListener("click", () => toggle(btn.dataset.row!));
     });
+    const jump = (mint: string, smooth: boolean) => {
+      const row = scope.querySelector<HTMLElement>(`[data-row="${CSS.escape(mint)}"]`);
+      if (!row) return;
+      if (row.getAttribute("aria-expanded") !== "true") toggle(mint);
+      row.scrollIntoView({ behavior: smooth && !matchMedia("(prefers-reduced-motion: reduce)").matches ? "smooth" : "auto", block: "start" });
+    };
     scope.querySelectorAll<HTMLAnchorElement>("[data-jump]").forEach((a) => {
       a.addEventListener("click", (e) => {
         e.preventDefault();
-        const mint = a.dataset.jump!;
-        const row = scope.querySelector<HTMLElement>(`[data-row="${mint}"]`);
-        if (row?.getAttribute("aria-expanded") !== "true") toggle(mint);
-        row?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+        history.replaceState(null, "", `#token-${a.dataset.jump}`);
+        jump(a.dataset.jump!, true);
       });
     });
+    // A shared link to one position (/wallet/<addr>#token-<mint>) opens that row.
+    if (location.hash.startsWith("#token-")) jump(decodeURIComponent(location.hash.slice(7)), false);
 
     function toggle(mint: string) {
       const btn = scope.querySelector<HTMLButtonElement>(`[data-row="${mint}"]`)!;
@@ -101,7 +107,7 @@ export function renderWallet(view: HTMLElement, wallet: string): Cleanup {
       const amount = h.balance * frac;
       out.innerHTML = sliderReadout(frac, amount, h.symbol, paper, get, loss);
       swap.textContent = `Enter ${tokens(amount)} ${h.symbol} on Jupiter`;
-      chart.setMarker(paper, loss);
+      chart.setMarker(paper, interpolate(curve, paper)); // the curve is the pool model; keep the dot on it
       clearTimeout(timer);
       ctl?.abort();
       if (frac >= 1 && h.jupiter) {
@@ -188,13 +194,13 @@ function reportView(r: PortfolioReport): string {
     ${
       holdingYou.length
         ? `<p class="mt-6 text-ink-2">Hardest to get out of:
-            ${holdingYou.map((h) => `<span class="whitespace-nowrap"><a class="link" href="#" data-jump="${esc(h.mint)}">${esc(h.symbol)}</a> <span class="num loss">−${usd(h.loss_usd)}</span></span>`).join(" · ")}</p>`
+            ${holdingYou.map((h) => `<span class="whitespace-nowrap"><a class="link" href="#token-${esc(h.mint)}" data-jump="${esc(h.mint)}">${esc(h.symbol)}</a> <span class="num loss">−${usd(h.loss_usd)}</span></span>`).join(" · ")}</p>`
         : ""
     }
     ${
       stuck.length
         ? `<p class="mt-4 max-w-3xl text-sm text-muted"><span class="text-ink-2">${one ? "One position" : `${stuck.length} positions`} worth <span class="num">${usd(stuckUsd)}</span> on paper ${one ? "counts" : "count"} as a 100% loss</span> (${stuck
-            .map((h) => `<a class="link" href="#" data-jump="${esc(h.mint)}">${esc(h.symbol)}</a>`)
+            .map((h) => `<a class="link" href="#token-${esc(h.mint)}" data-jump="${esc(h.mint)}">${esc(h.symbol)}</a>`)
             .join(", ")}): Jupiter refuses to route ${one ? "it" : "them"}, or no pool will buy ${one ? "it" : "them"}, so there is no known way to sell today. ${one ? "It stays" : "They stay"} in "on paper" and ${one ? "adds" : "add"} $0 to what you'd get.</p>`
         : ""
     }
@@ -248,7 +254,9 @@ function emptyView(r: PortfolioReport, spam: Holding[]): string {
 
 function row(h: Holding): string {
   const expandable = h.status !== "cash";
-  const flagCount = h.flags.filter((f) => f.severity !== "info").length;
+  const real = h.flags.filter((f) => f.severity !== "info");
+  const flagCount = real.length;
+  const notes = h.flags.length - flagCount;
   const right = h.likely_spam
     ? `<span class="chip chip-warn" title="${esc(h.spam_reason ?? "")}">likely spam</span>`
     : h.status === "cash"
@@ -261,7 +269,7 @@ function row(h: Holding): string {
             ? `<span class="chip chip-loss" title="Jupiter refuses to trade this token">blocked</span>`
           : h.status === "jupiter_only"
             ? `<span class="chip chip-warn" title="Only Jupiter found a route; the figure is its live quote">Jupiter quote</span>`
-          : `${confidenceChip(h.exit!.confidence, [], true)}${flagCount ? ` <span class="chip chip-${h.flags[0].severity === "high" ? "high" : "medium"}">${flagCount} flag${flagCount > 1 ? "s" : ""}</span>` : ""}`;
+          : `${confidenceChip(h.exit!.confidence, [], true)}${flagCount ? ` <span class="chip chip-${real.some((f) => f.severity === "high") ? "high" : "medium"}"${notes ? ` title="Plus ${notes} ${notes === 1 ? "note" : "notes"} that ${notes === 1 ? "isn't a" : "aren't"} risk ${notes === 1 ? "flag" : "flags"}"` : ""}>${flagCount} flag${flagCount > 1 ? "s" : ""}</span>` : ""}`;
   const inner = `
     <span class="flex min-w-0 items-baseline gap-2">
       <span class="truncate font-medium text-ink">${esc(h.symbol)}</span>
@@ -274,7 +282,7 @@ function row(h: Holding): string {
     <span class="col-span-full flex flex-wrap justify-start gap-1.5 md:col-span-1 md:justify-end">${right}</span>`;
   const grid = "grid grid-cols-[minmax(0,1.2fr)_repeat(3,minmax(0,1fr))] items-center gap-x-3 sm:gap-x-4 gap-y-2 px-3 py-3.5 md:grid-cols-[minmax(0,1.4fr)_repeat(4,minmax(0,1fr))_minmax(0,1.1fr)]";
   if (!expandable) return `<div role="listitem" class="${grid} border-b border-rule">${inner}</div>`;
-  return `<div role="listitem" class="border-b border-rule">
+  return `<div role="listitem" class="border-b border-rule" id="token-${esc(h.mint)}">
     <button class="row ${grid} w-full scroll-mt-4 text-left" data-row="${esc(h.mint)}" aria-expanded="false" aria-controls="panel-${esc(h.mint)}">${inner}</button>
     <div id="panel-${esc(h.mint)}" data-panel="${esc(h.mint)}" hidden></div>
   </div>`;
@@ -320,7 +328,7 @@ function detail(h: Holding): string {
           .map(
             (m) => `<tr class="border-b border-rule last:border-0${m.max_loss_pct === safePref.get() ? " bg-paper-2" : ""}" data-limit-row="${m.max_loss_pct}">
             <td class="num py-2 ${feeDominated(m.max_loss_pct, exitFeePct(e.pools)) ? "text-faint" : "text-muted"}">${pct(m.max_loss_pct, 0)}</td>
-            <td class="num py-2 text-right">${limitValue(m.sell_usd, m.max_loss_pct, exitFeePct(e.pools))}</td>
+            <td class="num py-2 text-right">${limitValue(m.share_of_position != null && m.share_of_position >= 1 ? Math.min(m.sell_usd, h.paper_usd) : m.sell_usd, m.max_loss_pct, exitFeePct(e.pools))}</td>
             <td class="num py-2 text-right text-muted">${m.share_of_position != null ? (m.share_of_position >= 1 ? "whole position" : m.share_of_position < 0.01 ? "under 1%" : `${pct(m.share_of_position * 100, 0)} of it`) : ""}</td></tr>`,
           )
           .join("")}</tbody></table>
@@ -432,7 +440,7 @@ function rangeSummary(hs: Holding[]): string {
   const inside = hs.filter((h) => h.jupiter?.vs_range === "inside").length;
   const below = hs.filter((h) => h.jupiter?.vs_range === "below");
   const above = hs.filter((h) => h.jupiter?.vs_range === "above");
-  const names = (xs: Holding[]) => xs.map((h) => `<a class="link" href="#" data-jump="${esc(h.mint)}">${esc(h.symbol)}</a>`).join(", ");
+  const names = (xs: Holding[]) => xs.map((h) => `<a class="link" href="#token-${esc(h.mint)}" data-jump="${esc(h.mint)}">${esc(h.symbol)}</a>`).join(", ");
   let out = `Inside our model's range on <span class="num text-ink-2">${inside} of ${hs.length}</span>.`;
   if (below.length) out += ` <span class="loss">Our model was too high on ${names(below)}</span>: those use Jupiter's lower number.`;
   if (above.length) out += ` Jupiter pays more on ${names(above)}.`;

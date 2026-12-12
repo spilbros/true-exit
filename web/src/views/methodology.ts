@@ -99,15 +99,16 @@ function renderAccuracy(box: HTMLElement, a: Accuracy): void {
       ${a.method.sizes_usd.map(sizeLabel).join(", ")}: ${a.counts.sells} sells.
       For each one we compare what our model says you'd get with Jupiter's live quote for the same amount, taken seconds later.
     </p>
-    <dl class="mt-8 grid grid-cols-2 gap-px overflow-hidden rounded-[var(--radius-panel)] border border-rule bg-rule sm:grid-cols-3">
-      ${stat("Jupiter inside our range", pct(o.in_range_pct!, 0), "of sells")}
+    <dl class="mt-8 grid grid-cols-2 gap-px overflow-hidden rounded-[var(--radius-panel)] border border-rule bg-rule lg:grid-cols-4">
+      ${stat("Jupiter inside our range", pct(o.in_range_pct!, 0), o.median_range_width_pct != null ? `of sells; median range ${pct(o.median_range_width_pct, 1)} wide` : "of sells")}
       ${stat("Typical error", pct(o.median_abs_pct!, 2), "median distance from Jupiter")}
+      ${o.p10_pct != null && o.p90_pct != null ? stat("80% of sells within", `${signedPct(o.p10_pct, 1)} … ${signedPct(o.p90_pct, 1)}`, "10th to 90th percentile of the error") : ""}
       ${stat("Run", date, `${a.counts.scored} of ${a.counts.sells} sells scored`)}
     </dl>
     <p class="mt-3 text-sm text-ink-2">${esc(a.method.tuning ?? "")}</p>
     ${histogram(a)}
     ${a.by_liquidity ? `<h3 class="mt-12 font-semibold">By how thin the token is</h3>
-    ${table("Pool liquidity", a.by_liquidity.map((r) => [`${esc(r.liquidity)} <span class="text-xs text-muted">${r.tokens} tokens</span>`, r]))}
+    ${table("Pool liquidity", a.by_liquidity.map((r) => [`${esc(r.liquidity)} <span class="text-xs text-muted">${r.tokens} ${r.tokens === 1 ? "token" : "tokens"}</span>`, r]))}
     <p class="mt-2 text-sm text-muted">Total liquidity across the pools a token can be sold into. Thin tokens are what TrueExit is for; the misses grow there, and so do the ranges.</p>` : ""}
     <h3 class="mt-10 font-semibold">By sell size</h3>
     ${table("Sell size", a.by_size.map((r) => [sizeLabel(r.size_usd), r]))}
@@ -149,6 +150,9 @@ function binLabel(lo: number | null, hi: number | null): string {
   return `${f(lo)} to ${f(hi)}`;
 }
 
+/** Bin edges labelled under the histogram; the rest are in the hover readout. */
+const TICKS = [-10, -5, -2, 0, 2, 5, 10];
+
 function histogram(a: Accuracy): string {
   const max = Math.max(...a.histogram.map((b) => b.n));
   const total = a.histogram.reduce((s, b) => s + b.n, 0);
@@ -169,8 +173,11 @@ function histogram(a: Accuracy): string {
         ${bars}
         <span class="pointer-events-none absolute inset-y-0 w-px bg-ink-2/50" style="left:calc(${(zero / a.histogram.length) * 100}% - 1px)" aria-hidden="true"></span>
       </div>
+      <div class="relative mt-1 h-4 text-xs text-muted" aria-hidden="true">${a.histogram
+        .map((b, i) => (b.lo != null && TICKS.includes(b.lo) ? `<span class="num absolute -translate-x-1/2" style="left:${(i / a.histogram.length) * 100}%">${b.lo === 0 ? "0" : signedPct(b.lo, 0)}</span>` : ""))
+        .join("")}</div>
       <div class="mt-2 flex justify-between gap-4 text-xs text-muted">
-        <span>← we said less (safe side)</span><span class="num">0</span><span>we said more →</span>
+        <span>← we said less (safe side)</span><span>we said more →</span>
       </div>
       <p class="num mt-3 min-h-5 text-sm text-ink-2" data-hist-readout aria-live="polite">Hover or tab through the bars for counts.</p>
     </figure>`;
