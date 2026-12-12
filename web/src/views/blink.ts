@@ -59,7 +59,11 @@ const COPY = {
 
 export function renderBlink(view: HTMLElement, mint: string, kind: "buy" | "sell" = "buy"): () => void {
   const ctrl = new AbortController();
-  const actionPath = kind === "sell" ? `/api/actions/sell/${mint}` : `/api/actions/token/${mint}`;
+  const budget = new URLSearchParams(location.search).get("budget");
+  const actionPath =
+    kind === "sell"
+      ? `/api/actions/sell/${mint}${budget && /^[135]$/.test(budget) ? `?budget=${budget}` : ""}`
+      : `/api/actions/token/${mint}`;
   const actionUrl = `${location.origin}${actionPath}`;
   view.innerHTML = `
   <div class="grid grid-cols-[minmax(0,1fr)] gap-12 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:gap-16">

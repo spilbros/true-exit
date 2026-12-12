@@ -306,7 +306,7 @@ function detail(h: Holding): string {
       <div class="h-56 sm:h-64"><canvas aria-label="How much you lose by sell size for ${esc(h.symbol)}" role="img"></canvas></div>
       <div class="flex flex-wrap items-center gap-3">
         <a class="btn btn-primary px-4 py-2 text-sm" href="${jupiterSwapUrl("sell", h.mint)}" target="_blank" rel="noopener">Sell on Jupiter ↗</a>
-        ${h.status === "analysed" ? `<a class="btn btn-ghost px-4 py-2 text-sm" href="/blink/sell/${esc(h.mint)}" data-nav title="Sell the largest size that loses at most 3% right now, signed in your own wallet">Sell max safe</a>` : ""}
+        ${h.status === "analysed" ? `<a class="btn btn-ghost px-4 py-2 text-sm" href="/blink/sell/${esc(h.mint)}${safePref.get() === 3 ? "" : `?budget=${safePref.get()}`}" data-nav data-sell-safe title="Sell the largest size within your loss budget right now, signed in your own wallet">Sell max safe</a>` : ""}
         <span class="text-xs text-muted" data-swap-hint></span>
       </div>
       <p class="text-xs text-faint">Sliding shows our estimate instantly; the Jupiter quote for the same size follows a moment later.</p>
@@ -318,14 +318,14 @@ function detail(h: Holding): string {
           <thead><tr class="label border-b border-rule"><th class="py-2 text-left font-normal">Max loss</th><th class="py-2 text-right font-normal">You can sell</th><th class="py-2 text-right font-normal">Of your position</th></tr></thead>
           <tbody>${e.max_sell
           .map(
-            (m) => `<tr class="border-b border-rule last:border-0${m.max_loss_pct === safePref.get() ? " bg-paper-2" : ""}">
+            (m) => `<tr class="border-b border-rule last:border-0${m.max_loss_pct === safePref.get() ? " bg-paper-2" : ""}" data-limit-row="${m.max_loss_pct}">
             <td class="num py-2 ${feeDominated(m.max_loss_pct, exitFeePct(e.pools)) ? "text-faint" : "text-muted"}">${pct(m.max_loss_pct, 0)}</td>
             <td class="num py-2 text-right">${limitValue(m.sell_usd, m.max_loss_pct, exitFeePct(e.pools))}</td>
             <td class="num py-2 text-right text-muted">${m.share_of_position != null ? (m.share_of_position >= 1 ? "whole position" : m.share_of_position < 0.01 ? "under 1%" : `${pct(m.share_of_position * 100, 0)} of it`) : ""}</td></tr>`,
           )
           .join("")}</tbody></table>
       </div>
-      ${h.status === "analysed" && !h.likely_spam && e.plan ? planCard(e.plan, h.mint) : ""}
+      ${h.status === "analysed" && !h.likely_spam ? `<div data-plan="${esc(h.mint)}">${planFor(h, safePref.get())}</div>` : ""}
       <div>
         <h3 class="label">Full exit: our estimate vs Jupiter</h3>
         <p class="mt-2 text-sm"><span class="num text-ink">${usd(h.receive_usd)}</span> <span class="text-muted">(${rangeText(h.receive_low_usd, h.receive_high_usd)})</span> ${confidenceChip(e.confidence, e.confidence_reasons)}</p>
@@ -344,17 +344,32 @@ function detail(h: Holding): string {
   </div>`;
 }
 
+/** Exit plan for this holding at the given loss budget, or "" when one sell already fits. */
+function planFor(h: Holding, budget: number): string {
+  const plans = h.exit?.plans ?? (h.exit?.plan ? [h.exit.plan] : []);
+  const p = plans.find((x) => x.budget_pct === budget);
+  return p ? planCard(p, h.mint) : "";
+}
+
+const SLOW_EXIT_DAYS = 7;
+
 /** Selling in pieces that each stay within the budget, paced by the token's daily volume. */
 function planCard(p: ExitPlan, mint: string): string {
   const pace =
-    p.days != null && p.daily_usd != null
-      ? ` Keeping each day under 10% of its 24h trading (<span class="num">${usd(p.daily_usd)}</span>), that's about <span class="num text-ink">${p.days} ${p.days === 1 ? "day" : "days"}</span>.`
+    p.days != null && p.daily_usd != null && p.volume_24h_usd != null
+      ? ` At most <span class="num">${usd(p.daily_usd)}</span> a day (10% of its <span class="num">${usd(p.volume_24h_usd)}</span> traded in the last 24h): about <span class="num text-ink">${p.days} ${p.days === 1 ? "day" : "days"}</span>.`
       : " Nobody traded it in the last 24 hours, so there's no pace to plan by.";
+  const slow =
+    p.days != null && p.days > SLOW_EXIT_DAYS
+      ? `<p class="mt-2 text-sm warn">Slow exit: the price can move a lot before you finish.</p>`
+      : "";
+  const budget = p.budget_pct === 3 ? "" : `?budget=${p.budget_pct}`;
   return `<div class="border-l-2 border-accent pl-4">
     <h3 class="label">Exit plan at ≤${pct(p.budget_pct, 0)} per sell</h3>
     <p class="mt-2 text-sm text-ink-2"><span class="num text-ink">${p.sells}</span> sells of about <span class="num">${usd(p.chunk_usd)}</span>.${pace}</p>
+    ${slow}
     <p class="mt-2 text-sm text-ink-2">Selling it all now loses <span class="num loss">${usd(p.now_loss_usd)}</span>; the plan, about <span class="num text-ink">${usd(p.loss_usd)}</span>.</p>
-    <p class="mt-2 text-sm"><a class="link" href="/blink/sell/${esc(mint)}" data-nav>Sell the first piece from your wallet →</a></p>
+    <p class="mt-2 text-sm"><a class="link" href="/blink/sell/${esc(mint)}${budget}" data-nav>Sell the first piece from your wallet →</a></p>
     <p class="mt-2 text-xs text-muted">Assumes traders refill the pools between your sells, which isn't guaranteed, and the price can move meanwhile. An estimate, not advice.</p>
   </div>`;
 }
@@ -392,6 +407,14 @@ function bindSafe(scope: HTMLElement, r: PortfolioReport): void {
     const tile = scope.querySelector<HTMLElement>("[data-safe-total]");
     if (tile) tile.innerHTML = `${usd(total)} <span class="text-base text-muted">of ${usd(r.paper_usd)}</span>`;
     scope.querySelectorAll<HTMLElement>("[data-safe-budget]").forEach((el) => (el.textContent = String(b)));
+    scope.querySelectorAll<HTMLElement>("[data-limit-row]").forEach((tr) => tr.classList.toggle("bg-paper-2", Number(tr.dataset.limitRow) === b));
+    scope.querySelectorAll<HTMLElement>("[data-plan]").forEach((el) => {
+      const h = r.holdings.find((x) => x.mint === el.dataset.plan);
+      if (h) el.innerHTML = planFor(h, b);
+    });
+    scope.querySelectorAll<HTMLAnchorElement>("[data-sell-safe]").forEach((a) => {
+      a.setAttribute("href", a.getAttribute("href")!.replace(/\?.*$/, "") + (b === 3 ? "" : `?budget=${b}`));
+    });
     scope.querySelectorAll<HTMLButtonElement>("[data-budget]").forEach((btn) => btn.setAttribute("aria-pressed", String(Number(btn.dataset.budget) === b)));
   };
   scope.querySelectorAll<HTMLButtonElement>("[data-budget]").forEach((btn) =>

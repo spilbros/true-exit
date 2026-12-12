@@ -97,19 +97,25 @@ def analyse_position(
 
     assert full_split is not None
     views = pool_views(built, full_split.amounts)
-    chunk = next(m.sell_usd for m in max_sell if m.max_loss_pct == PLAN_BUDGET_PCT)
+    plans = [
+        plan
+        for m in max_sell
+        if (plan := exit_plan(pools, price, paper, m.sell_usd, sells[-1].receive_usd, volume_24h_usd, m.max_loss_pct))
+    ]
     return PositionExit(
         price_usd=price, paper_usd=paper, sells=sells, curve=curve, max_sell=max_sell,
         confidence=full_assessment.confidence, confidence_reasons=list(full_assessment.reasons),
         pools=views, exit_liquidity_usd=sum(p.liquidity_usd for p in pools),
-        plan=exit_plan(pools, price, paper, chunk, sells[-1].receive_usd, volume_24h_usd),
+        plan=next((x for x in plans if x.budget_pct == PLAN_BUDGET_PCT), None),
+        plans=plans,
     )
 
 
 def exit_plan(
-    pools, price: float, paper: float, chunk_usd: float, now_receive_usd: float, volume_24h_usd: float | None
+    pools, price: float, paper: float, chunk_usd: float, now_receive_usd: float, volume_24h_usd: float | None,
+    budget_pct: float = PLAN_BUDGET_PCT,
 ) -> ExitPlan | None:
-    """Sell `paper` in pieces of `chunk_usd` (the largest sell within PLAN_BUDGET_PCT), or None
+    """Sell `paper` in pieces of `chunk_usd` (the largest sell within `budget_pct`), or None
     when one sell already fits the budget, no piece fits it, or splitting saves nothing."""
     if chunk_usd <= 0 or chunk_usd >= paper * 0.999:
         return None
@@ -128,6 +134,6 @@ def exit_plan(
         daily = PLAN_VOLUME_SHARE * volume_24h_usd
         days = max(1, math.ceil(paper / daily))
     return ExitPlan(
-        budget_pct=PLAN_BUDGET_PCT, chunk_usd=chunk_usd, sells=n, receive_usd=receive, loss_usd=loss,
+        budget_pct=budget_pct, chunk_usd=chunk_usd, sells=n, receive_usd=receive, loss_usd=loss,
         now_loss_usd=now_loss, volume_24h_usd=volume_24h_usd, daily_usd=daily, days=days,
     )

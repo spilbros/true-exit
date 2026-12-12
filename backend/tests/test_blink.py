@@ -193,11 +193,16 @@ def test_sell_amount_caps_the_safe_size_at_the_balance():
 def test_sell_intro_leads_with_max_safe_and_drops_it_when_nothing_fits():
     a = blink.sell_intro_action("https://x", MINT, "PUNCH", 0.0123, 250_000, 1_234.0)
     labels = [x["label"] for x in a["links"]["actions"]]
-    assert labels == ["Sell max safe (≤3% loss)", "Sell 25%", "Sell 50%", "Sell all"]
+    assert labels == ["Sell max safe ($1,234, ≤3%)", "Sell 25%", "Sell 50%", "Sell all"]
+    assert a["links"]["actions"][0]["href"].endswith("?part=safe")
     assert all(x["type"] == "transaction" for x in a["links"]["actions"])
     assert "$1,234" in a["description"]
     none = blink.sell_intro_action("https://x", MINT, "PUNCH", 0.0123, 900, None)
     assert [x["label"] for x in none["links"]["actions"]][0] == "Sell 25%"
+    one = blink.sell_intro_action("https://x", MINT, "PUNCH", 0.0123, 250_000, 300.0, 1.0)
+    assert one["links"]["actions"][0]["label"] == "Sell max safe ($300, ≤1%)"
+    assert one["links"]["actions"][0]["href"].endswith("?part=safe&budget=1")
+    assert "at most 1%" in one["description"]
 
 
 def test_sell_route_validates_part_and_account_and_chains_to_sold(monkeypatch, tmp_path):

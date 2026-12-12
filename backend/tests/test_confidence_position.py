@@ -133,6 +133,11 @@ def test_exit_plan_splits_a_position_too_big_for_one_sell():
     assert plan.loss_usd < plan.now_loss_usd
     assert plan.loss_usd <= pos.paper_usd * 0.03 + 1e-6
     assert plan.daily_usd == pytest.approx(5_000) and plan.days == 4
+    # One plan per loss budget: a tighter budget means smaller pieces, more of them, less lost.
+    by = {x.budget_pct: x for x in pos.plans}
+    assert set(by) == {1.0, 3.0, 5.0} and by[3.0] == plan
+    assert by[1.0].sells > by[3.0].sells > by[5.0].sells
+    assert by[1.0].loss_usd < by[3.0].loss_usd < by[5.0].loss_usd
 
 
 def test_no_plan_when_one_sell_fits_or_volume_unknown():

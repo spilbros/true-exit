@@ -291,20 +291,29 @@ async def blink_buy(request: Request, mint: str, usd: float = Query(...)) -> Res
         return _action_error(e.status_code, str(e.detail))
 
 
+def _budget(b: int) -> int:
+    """Loss budgets the UI offers; anything else falls back to the default 3%."""
+    return b if b in (1, 3, 5) else 3
+
+
 @app.get("/api/actions/sell/{mint}")
-async def blink_sell_intro(request: Request, mint: str) -> Response:
+async def blink_sell_intro(request: Request, mint: str, budget: int = Query(3, ge=1, le=5)) -> Response:
     """Sell blink: max-safe and share-of-position buttons for whoever opens it."""
     if not SOLANA_ADDRESS.match(mint):
         return _action_error(422, "Not a valid Solana token address.")
     try:
-        s = await _run(f"sell intro {mint}", sell_setup, mint)
+        s = await _run(f"sell intro {mint}", sell_setup, mint, float(_budget(budget)))
     except HTTPException as e:
         return _action_error(e.status_code, str(e.detail))
-    return JSONResponse(blink.sell_intro_action(_base_url(request), mint, s.symbol, s.price_usd, s.liquidity_usd, s.safe_usd))
+    return JSONResponse(blink.sell_intro_action(
+        _base_url(request), mint, s.symbol, s.price_usd, s.liquidity_usd, s.safe_usd, float(_budget(budget))
+    ))
 
 
 @app.post("/api/actions/sell/{mint}")
-async def blink_sell(request: Request, mint: str, part: str = Query(..., pattern="^(safe|25|50|100)$")) -> Response:
+async def blink_sell(
+    request: Request, mint: str, part: str = Query(..., pattern="^(safe|25|50|100)$"), budget: int = Query(3, ge=1, le=5)
+) -> Response:
     """Transaction action: an unsigned token -> USDC Jupiter swap of the signer's own balance."""
     if not SOLANA_ADDRESS.match(mint):
         return _action_error(422, "Not a valid Solana token address.")
@@ -312,7 +321,7 @@ async def blink_sell(request: Request, mint: str, part: str = Query(..., pattern
     if account is None:
         return _action_error(400, "Connect a wallet: the request needs the seller's account.")
     try:
-        return JSONResponse(await _run(f"sell {mint}", build_sell, mint, part, account))
+        return JSONResponse(await _run(f"sell {mint}", build_sell, mint, part, account, float(_budget(budget))))
     except BuyError as e:
         return _action_error(422, str(e))
     except HTTPException as e:

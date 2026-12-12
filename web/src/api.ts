@@ -70,6 +70,7 @@ export interface PositionExit {
   pools: PoolView[];
   exit_liquidity_usd: number;
   plan?: ExitPlan | null;
+  plans?: ExitPlan[];
 }
 export interface Holding {
   mint: string;

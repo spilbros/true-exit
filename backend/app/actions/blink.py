@@ -196,17 +196,19 @@ SELL_PARTS = (25, 50, 100)
 
 
 def sell_intro_action(
-    base_url: str, mint: str, symbol: str, price_usd: float | None, liquidity_usd: float, safe_usd: float | None
+    base_url: str, mint: str, symbol: str, price_usd: float | None, liquidity_usd: float, safe_usd: float | None,
+    budget: float = SAFE_BUDGET_PCT,
 ) -> dict:
     """GET: sell your position, the max-safe size first. Sizes are resolved against the
     signer's balance on POST, since the blink doesn't know the wallet until then."""
     href = f"/api/actions/sell/{mint}"
+    q = "" if budget == SAFE_BUDGET_PCT else f"&budget={budget:g}"
     safe_line = (
-        f"Right now the largest sell that loses at most {SAFE_BUDGET_PCT:g}% to price impact and fees is about "
+        f"Right now the largest sell that loses at most {budget:g}% to price impact and fees is about "
         f"{_usd(safe_usd)}; Sell max safe sells that much of your {symbol}, or all of it if you hold less."
-        if safe_usd else f"No sell of {symbol} stays within {SAFE_BUDGET_PCT:g}% right now: every size moves the price more than that."
+        if safe_usd else f"No sell of {symbol} stays within {budget:g}% right now: every size moves the price more than that."
     )
-    actions = [{"type": "transaction", "label": f"Sell max safe (≤{SAFE_BUDGET_PCT:g}% loss)", "href": f"{href}?part=safe"}] if safe_usd else []
+    actions = [{"type": "transaction", "label": f"Sell max safe ({_usd(safe_usd)}, ≤{budget:g}%)", "href": f"{href}?part=safe{q}"}] if safe_usd else []
     actions += [{"type": "transaction", "label": "Sell all" if p == 100 else f"Sell {p}%", "href": f"{href}?part={p}"} for p in SELL_PARTS]
     return {
         "type": "action",

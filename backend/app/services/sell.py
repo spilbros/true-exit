@@ -28,18 +28,20 @@ class SellSetup:
     decimals: int
     price_usd: float | None  # the model's reference price
     liquidity_usd: float
-    safe_usd: float | None  # largest sell within SAFE_BUDGET_PCT, in USD at the reference price
+    safe_usd: float | None  # largest sell within the loss budget, in USD at the reference price
     safe_tokens: float
 
 
-async def sell_setup(cg: CoinGeckoClient, _jup: JupiterClient | None, mint: str, rpc: SolanaRPC | None = None) -> SellSetup:
+async def sell_setup(
+    cg: CoinGeckoClient, _jup: JupiterClient | None, mint: str, budget: float = blink.SAFE_BUDGET_PCT, rpc: SolanaRPC | None = None
+) -> SellSetup:
     t = await token_attrs(cg, mint)
     liq = await load_token_liquidity(cg, mint, _f(t.get("price_usd")), rpc)
     symbol = t.get("symbol") or "token"
     if not liq.pools:
         return SellSetup(symbol, int(t.get("decimals") or 0), _f(t.get("price_usd")), 0.0, None, 0.0)
     price = liq.pools[0].spot_price_usd
-    tokens = max_amount_within_loss([b.pool for b in liq.pools], price, blink.SAFE_BUDGET_PCT)
+    tokens = max_amount_within_loss([b.pool for b in liq.pools], price, budget)
     safe = tokens * price
     return SellSetup(
         symbol, int(t.get("decimals") or 0), price, sum(b.pool.liquidity_usd for b in liq.pools),
@@ -59,13 +61,14 @@ def _amount(tokens: float) -> str:
 
 
 async def build_sell(
-    cg: CoinGeckoClient, jup: JupiterClient, mint: str, part: str, account: str, rpc: SolanaRPC | None = None
+    cg: CoinGeckoClient, jup: JupiterClient, mint: str, part: str, account: str,
+    budget: float = blink.SAFE_BUDGET_PCT, rpc: SolanaRPC | None = None,
 ) -> dict:
     if mint == blink.SOL_MINT:
         raise ActionError("Sell SOL from your wallet directly; this blink sells tokens for USDC.")
     if rpc is None:
         raise ActionError("Can't read the wallet's balance right now. Try again in a minute.")
-    s = await sell_setup(cg, jup, mint, rpc)
+    s = await sell_setup(cg, jup, mint, budget, rpc)
     held = await rpc.token_balance(account, mint)
     if held is None:
         raise ActionError("Can't read the wallet's balance right now. Try again in a minute.")
@@ -74,7 +77,7 @@ async def build_sell(
         raise ActionError(f"This wallet holds no {s.symbol}.")
     decimals = decimals or s.decimals
     if part == "safe" and not s.safe_usd:
-        raise ActionError(f"No sell of {s.symbol} stays within {blink.SAFE_BUDGET_PCT:g}% right now.")
+        raise ActionError(f"No sell of {s.symbol} stays within {budget:g}% right now.")
     raw = sell_amount(part, held_raw, decimals, s.safe_tokens)
     if raw <= 0:
         raise ActionError("That's less than one unit of the token; nothing to sell.")
