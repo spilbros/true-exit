@@ -284,7 +284,21 @@ export class ApiError extends Error {
   }
 }
 
+const RETRY_STATUS = new Set([0, 502, 503, 504]);
+const RETRY_DELAY_MS = 800;
+
+/** GET with one automatic retry on a gateway error or dropped connection: GETs are idempotent. */
 async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
+  try {
+    return await getOnce<T>(path, signal);
+  } catch (e) {
+    if (!(e instanceof ApiError) || !RETRY_STATUS.has(e.status) || signal?.aborted) throw e;
+    await new Promise((ok) => setTimeout(ok, RETRY_DELAY_MS));
+    return getOnce<T>(path, signal);
+  }
+}
+
+async function getOnce<T>(path: string, signal?: AbortSignal): Promise<T> {
   let r: Response;
   try {
     r = await fetch(path, { signal });

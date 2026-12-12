@@ -27,6 +27,15 @@ function linkify(text: string): string {
   return esc(text).replace(/https:\/\/[^\s<]+[^\s<.,)]/g, (u) => `<a class="link [overflow-wrap:anywhere]" href="${u}" target="_blank" rel="noopener">${u}</a>`);
 }
 
+/** Parse a JSON body; a proxy error page (HTML) becomes a readable error instead of a JSON SyntaxError. */
+async function readJson(r: Response): Promise<{ message?: string } & Record<string, unknown>> {
+  try {
+    return await r.json();
+  } catch {
+    throw new Error(r.ok ? "The server sent an unreadable answer. Try again." : `The server is busy (${r.status}). Try again in a moment.`);
+  }
+}
+
 /**
  * Renders TrueExit's own blink from its Action API, the way a blink client would.
  * Only same-origin action URLs are fetched.
@@ -98,9 +107,9 @@ export function renderBlink(view: HTMLElement, mint: string, kind: "buy" | "sell
   const card = view.querySelector<HTMLElement>("[data-card]")!;
   fetch(actionPath, { signal: ctrl.signal })
     .then(async (r) => {
-      const body = await r.json();
+      const body = await readJson(r);
       if (!r.ok) throw new Error(body.message ?? "This blink isn't available.");
-      draw(card, body as Action, ctrl.signal);
+      draw(card, body as unknown as Action, ctrl.signal);
     })
     .catch((e) => {
       if (!ctrl.signal.aborted) card.innerHTML = `<p class="p-5 text-sm loss">${esc(e.message)}</p>`;
@@ -147,9 +156,9 @@ function draw(card: HTMLElement, a: Action, signal: AbortSignal): void {
   };
   const post = async (href: string, body: object) => {
     const r = await fetch(href, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
-    const json = await r.json();
+    const json = await readJson(r);
     if (!r.ok) throw new Error(json.message ?? "Something went wrong.");
-    return json;
+    return json as any; // eslint-disable-line @typescript-eslint/no-explicit-any
   };
   const buy = async (href: string) => {
     if (!connected) {

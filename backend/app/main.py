@@ -96,15 +96,35 @@ def _check_address(address: str) -> None:
         raise HTTPException(422, "Not a valid Solana address.")
 
 
+def _transient(e: Exception) -> bool:
+    """Upstream hiccups worth one more try: timeouts, dropped connections, 429 and 5xx."""
+    if isinstance(e, httpx.TransportError):
+        return True
+    return isinstance(e, httpx.HTTPStatusError) and (e.response.status_code == 429 or e.response.status_code >= 500)
+
+
 async def _run(label: str, fn, *args):
-    """Run a service call with per-request API clients, mapping upstream errors to HTTP."""
-    try:
+    """Run a service call with per-request API clients, mapping upstream errors to HTTP.
+    A transient upstream failure is retried once (the second pass mostly hits the cache)."""
+    async def once():
         async with (
             CoinGeckoClient(coingecko_api_key(), cache=state["cache"]) as cg,
             JupiterClient() as jup,
             SolanaRPC(solana_rpc_url(), cache=state["cache"]) as rpc,
         ):
             return await fn(cg, jup, *args, rpc=rpc)
+
+    try:
+        try:
+            return await once()
+        except Exception as e:
+            if not _transient(e):
+                raise
+            log.warning("%s: %s, retrying once", label, type(e).__name__)
+            return await once()
+    except httpx.TransportError as e:
+        log.warning("%s: upstream %s", label, type(e).__name__)
+        raise HTTPException(502, "A data source didn't answer in time, try again in a minute.") from e
     except token_service.TokenNotFound as e:
         raise HTTPException(404, "CoinGecko does not know this token on Solana.") from e
     except httpx.HTTPStatusError as e:
