@@ -32,6 +32,8 @@ from app.services.portfolio import build_report
 
 log = logging.getLogger("trueexit")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+# httpx logs full request URLs at INFO, and RPC providers put the API key in the URL.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 SOLANA_ADDRESS = re.compile(r"^[1-9A-HJ-NP-Za-km-z]{32,44}$")  # base58
 SIGNATURE = re.compile(r"^[1-9A-HJ-NP-Za-km-z]{64,88}$")  # base58 transaction signature
