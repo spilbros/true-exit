@@ -254,7 +254,7 @@ function misses(a: Accuracy): string {
           <td class="num py-2.5 pr-4 text-right text-ink">${usd(r.model_usd)}</td>
           <td class="num whitespace-nowrap py-2.5 pr-4 text-right text-muted">${usd(r.low_usd)}–${usd(r.high_usd)}</td>
           <td class="num py-2.5 pr-4 text-right text-ink">${usd(r.jupiter_usd!)}</td>
-          <td class="num whitespace-nowrap py-2.5 text-right ${r.in_range ? "text-ink-2" : "loss"}">${r.error_pct! > 999 ? "Jupiter ≈ $0" : signedPct(r.error_pct, 1)}${r.in_range ? "" : " ✕"}</td>
+          <td class="num whitespace-nowrap py-2.5 text-right ${r.in_range ? "text-ink-2" : "loss"}">${r.error_pct! > 999 ? "Jupiter ≈ $0" : Math.abs(r.error_pct!) > 100 ? (r.error_pct! > 0 ? "over +100%" : "under −100%") : signedPct(r.error_pct, 1)}${r.in_range ? "" : " ✕"}</td>
         </tr>`,
         )
         .join("")}</tbody></table></div>

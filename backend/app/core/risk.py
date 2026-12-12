@@ -153,7 +153,8 @@ def holder_flags(holders: list[dict] | None, wallet: str | None, report: RiskRep
     report._record("holder_concentration", RiskFlag(
         "holder_concentration", severity, "Few wallets hold most of the supply",
         f"The {len(top)} largest holders (excluding pools and exchanges) own {share:.1f}% of supply. "
-        "If they sell first, the price you exit at drops.",
+        "If they sell first, the price you exit at drops. Some may be team, treasury or DAO wallets, "
+        "which we can't tell apart from traders.",
     ) if severity else None)
     own_pct = _float(own.get("percentage")) if own else None
     if own_pct is not None and own_pct >= OWN_SHARE_INFO_PCT:

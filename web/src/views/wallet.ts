@@ -313,7 +313,7 @@ function detail(h: Holding): string {
       </div>
       <div class="h-56 sm:h-64"><canvas aria-label="How much you lose by sell size for ${esc(h.symbol)}" role="img"></canvas></div>
       <div class="flex flex-wrap items-center gap-3">
-        <a class="btn btn-primary px-4 py-2 text-sm" href="${jupiterSwapUrl("sell", h.mint)}" target="_blank" rel="noopener">Sell on Jupiter ↗</a>
+        <a class="btn btn-ghost px-4 py-2 text-sm" href="${jupiterSwapUrl("sell", h.mint)}" target="_blank" rel="noopener">Sell on Jupiter ↗</a>
         ${h.status === "analysed" ? `<a class="btn btn-ghost px-4 py-2 text-sm" href="/blink/sell/${esc(h.mint)}${safePref.get() === 3 ? "" : `?budget=${safePref.get()}`}" data-nav data-sell-safe title="Sell the largest size within your loss budget right now, signed in your own wallet">Sell max safe</a>` : ""}
         <span class="text-xs text-muted" data-swap-hint></span>
       </div>

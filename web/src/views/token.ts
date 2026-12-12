@@ -185,6 +185,7 @@ function header(r: TradeCheckReport): string {
       <span>sellable liquidity <span class="num text-ink-2">${usd(t.exit_liquidity_usd, { compact: true })}</span></span>
       <span>24h volume <span class="num text-ink-2">${t.volume_24h_usd != null ? usd(t.volume_24h_usd, { compact: true }) : "—"}</span></span>
       <a class="link" href="${esc(t.geckoterminal_url)}" target="_blank" rel="noopener">chart on GeckoTerminal</a>
+      <span class="text-faint" title="Pool list, balances, 24h volume, holders and token info come from the CoinGecko API; classic pools are also read live on Solana">data via CoinGecko</span>
     </p>`;
 }
 
@@ -225,7 +226,7 @@ function result(r: TradeCheckReport): string {
     </dl>
 
     <div class="mt-8 flex flex-wrap items-center gap-3">
-      <a class="btn btn-primary px-4 py-2 text-sm" href="${jupiterSwapUrl("buy", r.token.mint)}" target="_blank" rel="noopener">Buy on Jupiter ↗</a>
+      <a class="btn btn-ghost px-4 py-2 text-sm" href="${jupiterSwapUrl("buy", r.token.mint)}" target="_blank" rel="noopener">Buy on Jupiter ↗</a>
       <span class="text-xs text-muted">Opens jup.ag with ${r.token.mint === USDC ? "USDT" : "USDC"} → ${esc(r.token.symbol)}. Enter ${usd(c.usd)} there; you sign the swap yourself.</span>
     </div>
   </section>

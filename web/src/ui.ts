@@ -144,7 +144,7 @@ export function poolTable(all: PoolView[], shareLabel: string): string {
         <td class="py-2 text-muted">${p.model === "constant-product" ? "exact" : "approx."}${p.two_hop ? " · two-hop" : ""}</td>
       </tr>`,
       )
-      .join("")}</tbody></table>${hidden ? `<p class="mt-2 text-xs text-faint">${hidden} ${hidden === 1 ? "pool" : "pools"} under ${usd(DUST_POOL_USD)} that ${hidden === 1 ? "takes" : "take"} no share of the sell ${hidden === 1 ? "is" : "are"} hidden.</p>` : ""}</div>`;
+      .join("")}</tbody></table><p class="mt-2 text-xs text-faint">Pools, liquidity and fees via CoinGecko (GeckoTerminal); classic and Orca / Raydium CLMM pools re-read live on Solana.</p>${hidden ? `<p class="mt-2 text-xs text-faint">${hidden} ${hidden === 1 ? "pool" : "pools"} under ${usd(DUST_POOL_USD)} that ${hidden === 1 ? "takes" : "take"} no share of the sell ${hidden === 1 ? "is" : "are"} hidden.</p>` : ""}</div>`;
 }
 
 export function skeleton(lines: string[]): string {
