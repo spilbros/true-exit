@@ -324,6 +324,7 @@ function detail(h: Holding): string {
             <td class="num py-2 text-right text-muted">${m.share_of_position != null ? (m.share_of_position >= 1 ? "whole position" : m.share_of_position < 0.01 ? "under 1%" : `${pct(m.share_of_position * 100, 0)} of it`) : ""}</td></tr>`,
           )
           .join("")}</tbody></table>
+        ${e.jupiter_adjusted ? `<p class="mt-2 text-xs text-muted">Jupiter pays less than our pool model for your whole position, so the totals and the exit plan use Jupiter's figure. These limits, the chart and the slider below 100% come from the pool model.</p>` : ""}
       </div>
       ${h.status === "analysed" && !h.likely_spam ? `<div data-plan="${esc(h.mint)}">${planFor(h, safePref.get())}</div>` : ""}
       <div>

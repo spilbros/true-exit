@@ -71,6 +71,7 @@ export interface PositionExit {
   exit_liquidity_usd: number;
   plan?: ExitPlan | null;
   plans?: ExitPlan[];
+  jupiter_adjusted?: boolean;
 }
 export interface Holding {
   mint: string;

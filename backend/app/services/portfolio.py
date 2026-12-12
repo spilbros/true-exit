@@ -12,9 +12,9 @@ from app.clients.jupiter import JupiterClient
 from app.clients.solana_rpc import SolanaRPC
 from app.core.confidence import BAND_LOW
 from app.core.pools import NATIVE_SOL, SOL, USDC, USDT
-from app.core.position import analyse_position
+from app.core.position import PLAN_MIN_SAVING_USD, analyse_position
 from app.core.confidence import reconcile_with_jupiter
-from app.schemas import Holding, JupiterCheck, PortfolioReport, ReportMeta, range_position
+from app.schemas import Holding, JupiterCheck, PositionExit, PortfolioReport, ReportMeta, range_position
 from app.core import risk
 from app.services.token import JUPITER_FLAG_DIFF_PCT, JUPITER_NOT_TRADABLE, SOLSCAN_TOKEN, load_context
 
@@ -166,9 +166,6 @@ async def _analyse_holding(
         )
 
     full = pos.sells[-1]
-    if paper:
-        risk.exit_cost_flags((1 - full.receive_usd / paper) * 100, "Selling your whole position", report)
-        flags = ctx.flags
     diff = (full.receive_usd / quote - 1) * 100 if quote else None
     jupiter = JupiterCheck(
         quote_usd=quote, model_usd=full.receive_usd, diff_pct=diff,
@@ -179,6 +176,11 @@ async def _analyse_holding(
     if r.reason:
         pos = pos.model_copy(update={"confidence": r.confidence,
                                      "confidence_reasons": [*pos.confidence_reasons, r.reason]})
+    if r.estimate != full.receive_usd:
+        pos = follow_jupiter_headline(pos, r.estimate, r.low, r.high)
+    if paper:  # after any Jupiter adjustment, so the flag quotes the same figure as the headline
+        risk.exit_cost_flags((1 - r.estimate / paper) * 100, "Selling your whole position", report)
+        flags = ctx.flags
     # Paper value uses the same price the pools were re-centred on, so paper and
     # receive are on the same footing.
     return Holding(
@@ -188,6 +190,28 @@ async def _analyse_holding(
         loss_pct=(1 - r.estimate / paper) * 100 if paper else 0.0,
         exit=pos, jupiter=jupiter, flags=flags, checks=report.checks,
     )
+
+
+def follow_jupiter_headline(pos: PositionExit, estimate: float, low: float, high: float) -> PositionExit:
+    """The headline moved to Jupiter's quote: make the full-sell row and the exit plan's
+    "selling it all now" agree with it, and mark the rest (smaller sells, curve, limits) as model-only."""
+    paper = pos.paper_usd
+    last = pos.sells[-1].model_copy(update={
+        "receive_usd": estimate, "receive_low_usd": low, "receive_high_usd": high,
+        "loss_pct": (1 - estimate / paper) * 100 if paper else 0.0,
+    })
+    now_loss = paper - estimate
+    plans = [
+        p.model_copy(update={"now_loss_usd": now_loss})
+        for p in pos.plans
+        if now_loss - p.loss_usd >= PLAN_MIN_SAVING_USD
+    ]
+    return pos.model_copy(update={
+        "sells": [*pos.sells[:-1], last],
+        "plans": plans,
+        "plan": next((p for p in plans if pos.plan and p.budget_pct == pos.plan.budget_pct), None),
+        "jupiter_adjusted": True,
+    })
 
 
 async def build_report(

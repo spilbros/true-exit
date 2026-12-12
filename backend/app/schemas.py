@@ -99,6 +99,8 @@ class PositionExit(BaseModel):
     exit_liquidity_usd: float
     plan: ExitPlan | None = None  # at PLAN_BUDGET_PCT (3%)
     plans: list[ExitPlan] = []  # one per loss budget that has a plan
+    # The full-sell row and plans follow Jupiter's quote; smaller sells, curve and limits are model-only.
+    jupiter_adjusted: bool = False
 
 
 class Holding(BaseModel):

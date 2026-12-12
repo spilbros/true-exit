@@ -180,7 +180,7 @@ def reconcile_with_jupiter(
     """
     if quote is None or estimate <= 0 or low <= quote <= high:
         return Reconciled(estimate, low, high, confidence, None)
-    gap = abs(quote / estimate - 1) * 100
+    gap = abs(estimate / quote - 1) * 100 if quote > 0 else math.inf  # same basis as JupiterCheck.diff_pct
     if gap < JUPITER_GAP_SILENT_PCT:  # a rounding-size miss: cover it, but it's not worth a warning
         return Reconciled(estimate, min(low, quote), max(high, quote), confidence, None)
     if quote > high:  # we were cautious: only a large gap says the model missed something

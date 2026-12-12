@@ -115,7 +115,7 @@ def test_jupiter_outside_our_range_widens_it_and_takes_the_cautious_figure():
     assert r.reason is None and (r.estimate, r.low, r.high, r.confidence) == (100.0, 98.0, 101.0, "high")
     below = confidence.reconcile_with_jupiter(100.0, 98.0, 101.0, "high", 94.0)  # we promised 6% too much
     assert (below.estimate, below.low, below.high, below.confidence) == (94.0, 94.0, 101.0, "low")
-    assert "6.0%" in below.reason
+    assert "6.4%" in below.reason  # model / Jupiter - 1, the same basis as the chip
     above = confidence.reconcile_with_jupiter(100.0, 98.0, 101.0, "high", 102.0)  # we're 2% cautious
     assert (above.estimate, above.low, above.high, above.confidence) == (100.0, 98.0, 102.0, "high")
     assert confidence.reconcile_with_jupiter(100.0, 98.0, 101.0, "medium", None).reason is None
@@ -151,3 +151,17 @@ def test_a_rounding_size_jupiter_miss_widens_the_range_without_a_warning():
     r = confidence.reconcile_with_jupiter(100.0, 99.0, 100.0, "high", 100.05)
     assert r.reason is None and r.confidence == "high"
     assert (r.estimate, r.low, r.high) == (100.0, 99.0, 100.05)
+
+
+def test_jupiter_headline_carries_into_the_full_sell_row_and_plan():
+    from app.services.portfolio import follow_jupiter_headline
+    pos = analyse_position([bp(1_000_000, 100_000)], 200_000, has_market_price=True, volume_24h_usd=50_000.0)
+    model_full = pos.sells[-1].receive_usd
+    jup = model_full * 0.95
+    out = follow_jupiter_headline(pos, jup, jup * 0.99, model_full * 1.01)
+    assert out.jupiter_adjusted
+    assert out.sells[-1].receive_usd == jup
+    assert out.sells[-1].loss_pct == pytest.approx((1 - jup / pos.paper_usd) * 100)
+    assert out.sells[:-1] == pos.sells[:-1]
+    assert out.plan is not None and out.plan.now_loss_usd == pytest.approx(pos.paper_usd - jup)
+    assert all(p.now_loss_usd == pytest.approx(pos.paper_usd - jup) for p in out.plans)
