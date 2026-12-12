@@ -1,4 +1,4 @@
-import { api, type Example } from "../api";
+import { api, type Example, type TradeCheckReport } from "../api";
 import { esc, pct, sev, short, usd } from "../format";
 import { navigate, searchForm } from "../main";
 
@@ -41,17 +41,59 @@ export function renderHome(view: HTMLElement): void {
       </div>
       <p class="mt-8 hidden max-w-xl text-sm text-muted" data-stats></p>
     </div>
-    <dl class="reveal self-end border-t border-rule">
+    <div class="reveal flex min-w-0 flex-col gap-10">
+    <div data-live>${liveSkeleton()}</div>
+    <dl class="border-t border-rule">
       ${ROWS.map(
         ([k, v]) => `<div class="grid gap-1 border-b border-rule py-5 sm:grid-cols-[9rem_minmax(0,1fr)] sm:gap-6">
           <dt class="label pt-0.5">${k}</dt><dd class="text-sm text-ink-2">${v}</dd></div>`,
       ).join("")}
       <p class="pt-5 text-xs text-muted">Read-only. No wallet connection needed, no keys, no trades on your behalf.</p>
     </dl>
+    </div>
   </section>
   ${whyNotJupiter()}`;
   void loadExamples(view);
+  void loadLive(view);
   void loadStats(view);
+}
+
+const LIVE_USD = 5_000;
+const LIVE_BUDGET = 3;
+
+function liveSkeleton(): string {
+  return `<div class="panel p-5" aria-busy="true"><p class="label">Live check</p>
+    <div class="mt-4 space-y-3"><div class="skeleton h-10 w-40"></div><div class="skeleton h-4 w-64"></div><div class="skeleton h-4 w-52"></div></div></div>`;
+}
+
+/** One real token, checked now: what the token page answers, in a card. */
+function liveCard(r: TradeCheckReport): string {
+  const c = r.check!;
+  const safe = c.max_safe.find((m) => m.max_loss_pct === LIVE_BUDGET)?.sell_usd ?? 0;
+  const j = r.jupiter?.round_trip_pct;
+  return `<a href="/token/${esc(r.token.mint)}?usd=${LIVE_USD}" data-nav class="panel row block p-5">
+    <p class="label flex justify-between gap-4"><span>Live check · ${esc(r.token.symbol)}</span><span class="num normal-case text-faint">${new Date(r.meta.generated_at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</span></p>
+    <p class="mt-3 text-sm text-muted">Max safe size, in and out for under ${LIVE_BUDGET}%</p>
+    <p class="num text-4xl font-medium text-ink">${safe >= 10 ? usd(safe) : "—"}</p>
+    <dl class="mt-4 grid grid-cols-2 gap-4 border-t border-rule pt-4 text-sm">
+      <div><dt class="text-muted">Buy ${usd(LIVE_USD, { compact: true })} and sell it back</dt>
+        <dd class="num mt-1 text-lg ${sev(c.round_trip_pct)}">−${pct(Math.max(c.round_trip_pct, 0), 2)}</dd></div>
+      <div><dt class="text-muted">Jupiter, same round trip</dt>
+        <dd class="num mt-1 text-lg text-ink-2">${j != null ? `−${pct(Math.max(j, 0), 2)}` : "no route"}</dd></div>
+    </dl>
+    <p class="mt-4 text-sm text-accent">Open the full check →</p>
+  </a>`;
+}
+
+async function loadLive(view: HTMLElement): Promise<void> {
+  const box = view.querySelector<HTMLElement>("[data-live]");
+  try {
+    const r = await api.check(EXAMPLE_TOKEN, LIVE_USD);
+    if (!box?.isConnected) return;
+    box.innerHTML = r.check ? liveCard(r) : "";
+  } catch {
+    if (box) box.innerHTML = ""; // the card is optional
+  }
 }
 
 const STATS_MIN_WALLETS = 10; // below this the counter says more about us than about the market
@@ -123,8 +165,9 @@ function whyNotJupiter(): string {
 
 function exampleRow(e: Example): string {
   const figures =
-    e.paper_usd != null && e.receive_usd != null
-      ? `<span class="num whitespace-nowrap text-sm text-muted sm:text-right">${usd(e.paper_usd, { compact: true })} → <span class="text-ink">${usd(e.receive_usd, { compact: true })}</span>${e.loss_pct != null && e.loss_pct >= 1 ? ` <span class="${sev(e.loss_pct)}">−${pct(e.loss_pct, 0)}</span>` : ""}</span>`
+    // Only the share lost: dollar figures drift with prices between refreshes, the share much less.
+    e.loss_pct != null
+      ? `<span class="whitespace-nowrap text-sm text-muted sm:text-right">${e.loss_pct >= 1 ? `loses <span class="num ${sev(e.loss_pct)}">${pct(e.loss_pct, 0)}</span> selling everything` : "sells close to its paper value"}</span>`
       : "";
   return `<li class="border-b border-rule">
     <a href="/wallet/${esc(e.wallet)}" data-nav class="row grid grid-cols-[minmax(0,1fr)] items-baseline gap-x-4 gap-y-1 px-1 py-3 sm:grid-cols-[minmax(0,1fr)_auto]">
@@ -151,7 +194,7 @@ async function loadExamples(view: HTMLElement): Promise<void> {
   box.innerHTML = `
     <p class="label">Real wallets to try${esc(asOf)}</p>
     <ul class="mt-2 border-t border-rule">${featured.map(exampleRow).join("")}</ul>
-    <p class="mt-2 text-xs text-muted">Opening a wallet runs a fresh report, so its numbers will have moved since.</p>
+    <p class="mt-2 text-xs text-muted">Opening a wallet runs a fresh report, so the share will have moved a little since.</p>
     <p class="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted">
       <button type="button" class="btn btn-ghost px-3 py-2 text-sm" data-random>Random wallet</button>
       <span>or a token: <a class="link" href="/token/${EXAMPLE_TOKEN}" data-nav>a pump.fun coin</a></span>
