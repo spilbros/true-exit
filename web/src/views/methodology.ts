@@ -1,4 +1,4 @@
-import { ApiError, api, type Accuracy, type AccuracyMajor, type AccuracyRow, type AccuracyStats } from "../api";
+import { ApiError, api, type Accuracy, type AccuracyEdge, type AccuracyMajor, type AccuracyRow, type AccuracyStats } from "../api";
 import { esc, signedPct, pct, usd } from "../format";
 
 const sizeLabel = (v: number) => (v >= 1e6 ? `$${v / 1e6}M` : v >= 1000 ? `$${v / 1000}K` : `$${v}`);
@@ -21,6 +21,7 @@ const SOURCES: [string, string, string][] = [
   ["CoinGecko", "/onchain/networks/solana/tokens/{mint}/top_holders", "Top-40 holders for concentration, excluding labelled pools"],
   ["CoinGecko", "/onchain/networks/solana/pools/{pool}/liquidity_events", "Liquidity pulled from PumpSwap pools in the last 7 days"],
   ["CoinGecko", "/onchain/wallets/{wallet}/balances", "What a wallet holds"],
+  ["CoinGecko", "/onchain/pools/megafilter, /onchain/networks/solana/dexes/pump-fun/pools", "Accuracy check only: dead tokens (pool balances but no trades in 24h) and tokens still on the bonding curve"],
   ["CoinGecko", "/onchain/search/pools", "Symbol search: every matching token, ranked by 24h volume so copycats sink"],
   ["Jupiter", "lite-api /swap/v1/quote", "A live quote for the same sell: the reference every estimate is checked against"],
   ["Solana RPC", "getMultipleAccounts (pool + vault accounts)", "Live reserves of Raydium AMM v4, Raydium CPMM and PumpSwap pools, their fees (pool and AmmConfig accounts) and PumpSwap's virtual reserves; fee, active liquidity and price of Orca Whirlpool and Raydium CLMM pools; Meteora DLMM fees. These pools also set the reference price"],
@@ -126,6 +127,7 @@ function renderAccuracy(box: HTMLElement, a: Accuracy): void {
     <p class="mt-2 text-sm text-muted">High confidence means the sell goes almost entirely through classic pools we read on-chain, where the formula is exact. Medium misses mostly on the safe side: concentrated pools hold more depth near the price than we can see, so Jupiter pays more than our top end. Low confidence means missing inputs (no recent trades, or a sell larger than the reported liquidity). Its range is ±25% or wider, so it rarely misses, but the point estimate is weak.</p>
     ${misses(a)}
     ${majors(a)}
+    ${edgeCases(a)}
     <p class="mt-6 text-sm text-muted">
       Every scored sell is in <a class="link" href="/api/accuracy" target="_blank" rel="noopener">the raw data (JSON)</a>.
       Error = model ÷ Jupiter − 1: positive means we promised more than Jupiter pays.
@@ -296,6 +298,53 @@ function majors(a: Accuracy): string {
       In the product, a live Jupiter quote outside our range widens the range to include it, so these gaps would not be shown as they are here.</p>`;
 }
 
+const EDGE_GROUPS: Record<AccuracyEdge["group"], [string, string]> = {
+  bonding: ["Still on the pump.fun bonding curve", "Most traded first. These have no pool yet, only pump.fun's own curve, which we don't model."],
+  dead: ["Dead tokens", "Pools with $5K–500K in balances, no trades in 24 hours, older than 30 days (CoinGecko megafilter)."],
+};
+
+function edgeShown(e: AccuracyEdge): string {
+  if (e.likely_spam) return `<span class="text-muted">likely spam, left out</span>`;
+  if (e.status === "not_tradable") return `<span class="text-muted">blocked by Jupiter · $0</span>`;
+  if (e.status === "no_route") return `<span class="text-muted">no route at any size · $0</span>`;
+  if (e.status === "jupiter_only") return `${usd(e.shown_usd)} <span class="text-muted">Jupiter's quote</span>`;
+  return `${usd(e.shown_usd)} <span class="text-muted">${e.confidence ?? ""}</span>`;
+}
+
+function edgeCases(a: Accuracy): string {
+  const rows = a.edge_cases ?? [];
+  if (!rows.length) return "";
+  const over = rows.filter((e) => e.outcome === "overstated").length;
+  const date = a.edge_cases_created ? new Date(a.edge_cases_created).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "";
+  const table = (group: AccuracyEdge["group"]) => {
+    const rs = rows.filter((e) => e.group === group);
+    if (!rs.length) return "";
+    const [title, hint] = EDGE_GROUPS[group];
+    return `<div class="min-w-0"><h4 class="font-medium text-ink">${title}</h4><p class="mt-1 text-xs text-muted">${hint}</p>
+      <div class="mt-2 overflow-x-auto"><table class="w-full text-sm">
+      <thead><tr class="border-b border-rule-2 text-left"><th scope="col" class="label py-2 pr-4 font-normal">Token</th>
+        <th scope="col" class="label py-2 pr-4 text-right font-normal">We show</th><th scope="col" class="label py-2 text-right font-normal">Jupiter</th></tr></thead>
+      <tbody>${rs
+        .map(
+          (e) => `<tr class="border-b border-rule">
+          <th scope="row" class="py-2 pr-4 text-left font-normal"><a class="link" href="${SOLSCAN_TOKEN}${esc(e.mint)}" target="_blank" rel="noopener">${esc(e.symbol)}</a></th>
+          <td class="num whitespace-nowrap py-2 pr-4 text-right ${e.outcome === "overstated" ? "loss" : "text-ink-2"}">${edgeShown(e)}</td>
+          <td class="num whitespace-nowrap py-2 text-right ${e.jupiter_usd == null ? "text-faint" : "text-ink-2"}"${e.outcome === "unconfirmed" ? ` title="Jupiter has no route for the whole $1,000, only for smaller amounts; the page shows our figure at low confidence and says so."` : ""}>${e.jupiter_usd == null ? (e.outcome === "unconfirmed" ? "only smaller sizes" : "no route") : usd(e.jupiter_usd)}</td>
+        </tr>`,
+        )
+        .join("")}</tbody></table></div></div>`;
+  };
+  return `
+    <h3 class="mt-10 font-semibold">Tokens the model can't price well</h3>
+    <p class="mt-1 text-sm text-muted">A $1,000 position in each, run through the same code as a wallet row${date ? ` (${date})` : ""}, so this is what the page would show, after every Jupiter check.
+      The question here isn't how close the model is but whether the page ever promises money that isn't there:
+      it shows more than Jupiter pays (by over 5%) on <span class="num text-ink-2">${over} of ${rows.length}</span>.</p>
+    <div class="mt-4 grid gap-8 lg:grid-cols-2">${table("bonding")}${table("dead")}</div>
+    <p class="mt-3 text-xs text-muted">The first run of this check found one: a copycat "USDC" whose pool reports $400K, which Jupiter won't route even for $1. We showed $854 for it.
+      Now, when Jupiter has no route for a whole position, we ask about a $10 piece; if that fails too, the position counts as $0.
+      "Only smaller sizes": the position is bigger than everything in the token's pools, Jupiter can't fill it, and the page marks our figure low confidence.</p>`;
+}
+
 function step(n: number, title: string, body: string): string {
   return `<li class="grid grid-cols-[2rem_minmax(0,1fr)] gap-x-3 border-t border-rule py-5">
     <span class="num pt-0.5 text-sm text-faint">${n}</span>
@@ -333,7 +382,7 @@ function modelSection(): string {
           <li>routed via a liquid token: −5% / +12%; via a thin one (under $1M of its own liquidity): −25% / +3%.</li>
         </ul>
         <p>The top of the range never goes above the paper value plus 1.5%. Confidence is <em>high</em> when 90% or more of the money comes from classic pools, <em>medium</em> otherwise, and <em>low</em> when inputs are missing: no trades in 24 hours, or a sell bigger than all the liquidity CoinGecko sees (range at least ±25%).</p>`)}
-      ${step(7, "Check it against Jupiter", `<p>For every full-position estimate, round trip and sell quote we also ask Jupiter for a live quote and show both. We never show a range that leaves out the Jupiter quote next to it: when Jupiter falls outside, the range is widened to cover it, the headline becomes the more cautious of the two numbers, and confidence drops (to low when they differ by more than 3%). The accuracy figures above score the pool model alone, before this step. A gap over 20% is flagged. If Jupiter refuses to trade the token, the position is shown as blocked and counted as $0; if we find no pools but Jupiter has a route, we show Jupiter's number.</p>`)}
+      ${step(7, "Check it against Jupiter", `<p>For every full-position estimate, round trip and sell quote we also ask Jupiter for a live quote and show both. We never show a range that leaves out the Jupiter quote next to it: when Jupiter falls outside, the range is widened to cover it, the headline becomes the more cautious of the two numbers, and confidence drops (to low when they differ by more than 3%). The accuracy figures above score the pool model alone, before this step. A gap over 20% is flagged. If Jupiter refuses to trade the token, the position is shown as blocked and counted as $0. If Jupiter has no route for the whole position, we ask about $10 of it: no route there either counts as $0; a route for the small piece means the position is bigger than the pools can fill, and our figure is shown at low confidence. If we find no pools but Jupiter has a route, we show Jupiter's number.</p>`)}
     </ol>
   </section>`;
 }

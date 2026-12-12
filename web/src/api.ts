@@ -227,6 +227,19 @@ export interface Examples {
   examples: Example[];
 }
 
+/** A bonding-curve or dead token, run through the wallet-row code with a $1,000 position. */
+export interface AccuracyEdge {
+  group: "bonding" | "dead";
+  mint: string;
+  symbol: string;
+  status: string;
+  likely_spam: boolean;
+  confidence: "high" | "medium" | "low" | null;
+  shown_usd: number;
+  jupiter_usd: number | null;
+  outcome: "ok" | "zero" | "unconfirmed" | "overstated";
+}
+
 export interface AccuracyStats {
   n: number;
   median_pct?: number;
@@ -274,6 +287,8 @@ export interface Accuracy {
   histogram: { lo: number | null; hi: number | null; n: number }[];
   rows: AccuracyRow[];
   majors?: AccuracyMajor[];
+  edge_cases?: AccuracyEdge[];
+  edge_cases_created?: string;
 }
 
 export class ApiError extends Error {

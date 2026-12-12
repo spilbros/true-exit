@@ -40,6 +40,8 @@ Built for the [CoinGecko x Superteam hackathon](https://superteam.fun/earn/listi
 
 Majors and stablecoins (SOL, USDC, USDT, JUP, RAY, WIF, BONK, PYTH, JTO) are measured separately at $1k, $20k, $100k and $1M and kept out of the numbers above: Jupiter was inside our range on 31 of 35 sells, SOL within 0.15% even at $1M. All four misses are $1M sells: BONK, PYTH and JTO have $0.4–0.7M of total liquidity, so the sell is larger than every pool combined (low confidence); RAY $1M is 4.7% above Jupiter, just past our range.
 
+Edge cases are run through the product's own wallet-row code with a $1,000 position: 15 tokens still on the pump.fun bonding curve (most traded) and 15 dead tokens (pools with $5K–500K in balances, no trades in 24h, over 30 days old, from CoinGecko's megafilter). On 13 Dec 2026 the page showed more than Jupiter pays (by over 5%) on 0 of 30. The first run of this check found one, a copycat "USDC" Jupiter won't route even for $1, which we priced at $854; wallet rows now probe Jupiter with $10 when a whole position has no route and count it as $0 if that fails too (`python scripts/accuracy.py --edges-only`).
+
 Median range width is 3.5%. On 10 Dec, before on-chain reads, the median error was 0.52%: CoinGecko's pool snapshots valued SOL up to 3.7% too high, and concentrated pools were guessed from their balances with default fees. Reading Raydium (AMM v4, CPMM) and PumpSwap vaults fixed the first; reading Orca Whirlpool and Raydium CLMM active liquidity and fees fixed the second (concentrated pools: 0.84% -> 0.24%). For MAX, x·y=k on the Raydium vaults gives 43.4437 SOL, the same as Jupiter's quote to the last digit.
 
 Breakdown by pool type and confidence, the largest misses, and every row: [methodology page](https://trueexit.bucovskij.xyz/methodology), raw data in [`backend/app/accuracy/latest.json`](backend/app/accuracy/latest.json).
@@ -60,6 +62,7 @@ CoinGecko's onchain (GeckoTerminal) data is the input to the exit model: without
 | `networks/solana/tokens/{mint}/top_holders?holders=40` | Holder concentration (labelled pools excluded) and "you're a top holder" | 30 min |
 | `networks/solana/pools/{pool}/liquidity_events` | Liquidity pulled from PumpSwap pools in the last 7 days | 10 min |
 | `networks/solana/trending_pools`, `networks/solana/pools?sort=h24_volume_usd_desc` | The accuracy sample and the example wallets on the home page | — |
+| `networks/solana/dexes/pump-fun/pools`, `pools/megafilter` (Analyst plan) | Accuracy edge cases: bonding-curve tokens, and dead tokens (real pool balances, no trades in 24h, over 30 days old) | — |
 
 CoinGecko is credited on every page that shows its data.
 

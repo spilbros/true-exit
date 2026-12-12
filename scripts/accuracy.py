@@ -41,7 +41,9 @@ from app.core.confidence import assess  # noqa: E402
 from app.core.exit_model import optimal_split, pool_output_usd  # noqa: E402
 from app.clients.jupiter import settle_mint  # noqa: E402
 from app.core.pools import CASH_MINTS, INTERMEDIATE_MINTS, USDC  # noqa: E402
+from app.clients.jupiter import JupiterClient  # noqa: E402
 from app.services.liquidity import load_token_liquidity  # noqa: E402
+from app.services.portfolio import analyse_holding  # noqa: E402
 
 JUP_QUOTE = "https://lite-api.jup.ag/swap/v1/quote"
 USDC_DECIMALS = 6
@@ -60,6 +62,14 @@ MAJORS = {
     "jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL": "JTO",
 }
 MAJOR_SIZES_USD = (1_000, 20_000, 100_000, 1_000_000)
+# Edge cases, measured through the product's own wallet-row code (analyse_holding), not
+# the bare model, and kept out of the sample stats: tokens still on the pump.fun bonding
+# curve (no pool we model; Jupiter can route them) and dead tokens (pools with real
+# balances, no trades for a day, over 30 days old). The question for these is not
+# "how close is the model" but "does the page say something true".
+EDGE_POSITION_USD = 1_000
+EDGE_PER_GROUP = 15
+OVERSTATE_TOLERANCE = 0.05  # headline more than 5% (and $1) above Jupiter = we promised too much
 MIN_POOL_RESERVE_USD = 5_000  # skip sample pools thinner than this: nothing to measure
 SKIP_MINTS = CASH_MINTS | INTERMEDIATE_MINTS
 PAGES = 10  # 20 pools per page from each listing
@@ -228,6 +238,79 @@ async def measure(cg: CoinGeckoClient, http: httpx.AsyncClient, mint: str, rpc: 
     return rows
 
 
+async def sample_edge_tokens(cg: CoinGeckoClient, per_group: int) -> list[tuple[str, str, float]]:
+    """(group, mint, listed price) for bonding-curve and dead tokens. 4 CoinGecko calls."""
+    bonding_pages = [cg._get(f"/networks/{NETWORK}/dexes/pump-fun/pools", {"page": p, "sort": "h24_volume_usd_desc"})
+                     for p in (1, 2)]
+    # Megafilter (Analyst plan): real balances, no trades in 24h, pool older than 30 days.
+    dead_params = {"networks": NETWORK, "reserve_in_usd_min": 5_000, "reserve_in_usd_max": 500_000,
+                   "h24_volume_usd_max": 0, "pool_created_hour_min": 720, "sort": "reserve_in_usd_desc"}
+    dead_pages = [cg._get("/pools/megafilter", dead_params | {"page": p}) for p in (1, 2)]
+    pages = await asyncio.gather(*bonding_pages, *dead_pages)
+    out: list[tuple[str, str, float]] = []
+    for group, ds in (("bonding", pages[:2]), ("dead", pages[2:])):
+        seen: set[str] = set()
+        for d in ds:
+            for p in d.get("data", []):
+                mint = _token_of(p)
+                if not mint or mint in seen or mint in MAJORS or len(seen) >= per_group:
+                    continue
+                base = p["relationships"]["base_token"]["data"]["id"].removeprefix(f"{NETWORK}_")
+                px = p["attributes"].get("base_token_price_usd" if mint == base else "quote_token_price_usd")
+                if not px or float(px) <= 0:
+                    continue
+                seen.add(mint)
+                out.append((group, mint, float(px)))
+    return out
+
+
+async def measure_edge(cg: CoinGeckoClient, jup: JupiterClient, rpc: SolanaRPC,
+                       group: str, mint: str, listed_px: float) -> dict:
+    """One $1,000 position through the wallet-row code: what the page would show."""
+    info = await cg.token(mint)
+    px = float(info["price_usd"]) if info.get("price_usd") else listed_px
+    balance = EDGE_POSITION_USD / px
+    b = {"address": mint, "balance": balance, "decimals": info.get("decimals") or 0, "price_usd": px,
+         "value_usd": EDGE_POSITION_USD, "symbol": info.get("symbol"), "name": info.get("name")}
+    h = await analyse_holding(cg, jup, b, None, datetime.now(UTC), rpc)
+    jq = h.jupiter.quote_usd if h.jupiter else None
+    shown = 0.0 if h.likely_spam else h.receive_usd
+    conf = h.exit.confidence if h.exit else None
+    if shown <= 0:
+        outcome = "zero"  # counted as unsellable
+    elif jq is None:
+        # Jupiter has no route for the whole position. Fine only when the page says so.
+        outcome = "unconfirmed" if conf == "low" and h.status == "analysed" else "overstated"
+    elif shown > jq * (1 + OVERSTATE_TOLERANCE) + 1.0:
+        outcome = "overstated"
+    else:
+        outcome = "ok"
+    overstated = outcome == "overstated"
+    return {
+        "group": group, "mint": mint, "symbol": h.symbol, "status": h.status, "likely_spam": h.likely_spam,
+        "confidence": conf, "paper_usd": round(h.paper_usd, 2),
+        "shown_usd": round(shown, 2), "low_usd": round(h.receive_low_usd, 2), "high_usd": round(h.receive_high_usd, 2),
+        "model_usd": round(h.jupiter.model_usd, 2) if h.jupiter and h.jupiter.model_usd is not None else None,
+        "jupiter_usd": round(jq, 2) if jq is not None else None,
+        "outcome": outcome, "overstated": overstated,
+        "jupiter_inside": jq is not None and h.receive_low_usd - 0.01 <= jq <= h.receive_high_usd + 0.01,
+    }
+
+
+def summarise_edges(edges: list[dict]) -> None:
+    for group in ("bonding", "dead"):
+        rs = [e for e in edges if e["group"] == group]
+        if not rs:
+            continue
+        print(f"\n{group}: {len(rs)} tokens, $1,000 position each")
+        for e in rs:
+            jq = "—" if e["jupiter_usd"] is None else f"{e['jupiter_usd']:,.2f}"
+            print(f"  {e['symbol'][:12]:12} {e['status']:12} {'spam' if e['likely_spam'] else '':4} "
+                  f"{e['confidence'] or '':6} shown {e['shown_usd']:>9,.2f}  jupiter {jq:>9}"
+                  f"  {e.get('outcome', '')}")
+        print(f"  overstated: {sum(e['overstated'] for e in rs)} of {len(rs)}")
+
+
 def pool_class(r: dict) -> str:
     if r["share_two_hop"] > 0.10:
         return "two-hop"
@@ -330,16 +413,29 @@ def summarise(rows: list[dict]) -> None:
         print(f"\nno Jupiter quote: {len(missing)} sells ({len({r['mint'] for r in missing})} tokens)")
 
 
-async def run(n_tokens: int, offset: int, out: Path) -> None:
+async def run(n_tokens: int, offset: int, out: Path, edges_only: bool = False) -> None:
     rows: list[dict] = []
+    edges: list[dict] = []
     async with (
         CoinGeckoClient(coingecko_api_key()) as cg,
         httpx.AsyncClient(timeout=20) as http,
         SolanaRPC(solana_rpc_url()) as rpc,
+        JupiterClient() as jup,
     ):
-        mints = [m for m in await sample_tokens(cg, n_tokens, offset) if m not in MAJORS]
+        for group, mint, px in await sample_edge_tokens(cg, EDGE_PER_GROUP):
+            try:
+                e = await measure_edge(cg, jup, rpc, group, mint, px)
+            except Exception as ex:  # noqa: BLE001
+                print(f"{group} {mint} error: {type(ex).__name__} {ex}")
+                continue
+            edges.append(e)
+            print(f"{group:7} {e['symbol'][:12]:12} {e['status']:12} shown {e['shown_usd']:,.2f} jupiter {e['jupiter_usd']}"
+                  f"{' OVERSTATED' if e['overstated'] else ''}")
+        if edges_only:
+            n_tokens = 0
+        mints = [m for m in await sample_tokens(cg, n_tokens, offset) if m not in MAJORS] if n_tokens else []
         print(f"sampled {len(mints)} tokens")
-        for mint in MAJORS:
+        for mint in (MAJORS if n_tokens else ()):
             try:
                 rs = await measure(cg, http, mint, rpc, MAJOR_SIZES_USD)
             except Exception as e:  # noqa: BLE001
@@ -364,9 +460,10 @@ async def run(n_tokens: int, offset: int, out: Path) -> None:
         calls = cg.calls
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps({"created": datetime.now(UTC).isoformat(), "coingecko_calls": calls,
-                               "sizes_usd": SIZES_USD, "rows": rows}, indent=1))
+                               "sizes_usd": SIZES_USD, "rows": rows, "edges": edges}, indent=1))
     print(f"\nsaved {out}  (CoinGecko calls: {calls})")
     summarise(rows)
+    summarise_edges(edges)
 
 
 PUBLISH_PATH = ROOT / "backend" / "app" / "accuracy" / "latest.json"
@@ -441,6 +538,9 @@ def build_summary(run: dict) -> dict:
              "in_range": bool(r["jup_usd"]) and r["low_usd"] <= r["jup_usd"] <= r["high_usd"]}
             for r in majors
         ],
+        # Bonding-curve and dead tokens through the product's own code: what the page shows.
+        "edge_cases": run.get("edges", []),
+        "edge_cases_created": run.get("edges_created", run["created"]),
         "rows": [
             {"mint": r["mint"], "symbol": r["symbol"], "size_usd": r["size_usd"], "pool_class": pool_class(r),
              "confidence": r["confidence"], "model_usd": round(r["model_usd"], 4), "low_usd": round(r["low_usd"], 4),
@@ -457,20 +557,29 @@ def main() -> None:
     ap.add_argument("--tokens", type=int, default=60)
     ap.add_argument("--offset", type=int, default=0, help="skip the first N sampled tokens (holdout runs)")
     ap.add_argument("--out", type=Path)
+    ap.add_argument("--edges-only", action="store_true", help="only the bonding-curve and dead-token group")
+    ap.add_argument("--merge-edges", type=Path, metavar="EDGE_RUN",
+                    help="with --publish: take edge_cases from this run instead")
     ap.add_argument("--report", type=Path, help="summarise a saved run instead of measuring")
     ap.add_argument("--publish", type=Path, metavar="RUN",
                     help=f"build the Methodology page data from a saved run into {PUBLISH_PATH.relative_to(ROOT)}")
     args = ap.parse_args()
     if args.publish:
         PUBLISH_PATH.parent.mkdir(parents=True, exist_ok=True)
-        PUBLISH_PATH.write_text(json.dumps(build_summary(json.loads(args.publish.read_text())), indent=1))
+        data = json.loads(args.publish.read_text())
+        if args.merge_edges:
+            edge_run = json.loads(args.merge_edges.read_text())
+            data["edges"], data["edges_created"] = edge_run.get("edges", []), edge_run["created"]
+        PUBLISH_PATH.write_text(json.dumps(build_summary(data), indent=1))
         print(f"published {PUBLISH_PATH}")
         return
     if args.report:
-        summarise(json.loads(args.report.read_text())["rows"])
+        data = json.loads(args.report.read_text())
+        summarise(data["rows"])
+        summarise_edges(data.get("edges", []))
         return
     out = args.out or data_dir() / "accuracy" / f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}.json"
-    asyncio.run(run(args.tokens, args.offset, out))
+    asyncio.run(run(0 if args.edges_only else args.tokens, args.offset, out, args.edges_only))
 
 
 if __name__ == "__main__":

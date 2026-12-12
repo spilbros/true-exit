@@ -18,6 +18,9 @@ from app.schemas import Holding, JupiterCheck, PositionExit, PortfolioReport, Re
 from app.core import risk
 from app.services.token import JUPITER_FLAG_DIFF_PCT, JUPITER_NOT_TRADABLE, SOLSCAN_TOKEN, load_context
 
+JUPITER_NO_ROUTES = "NO_ROUTES_FOUND"
+PROBE_USD = 10.0  # when the whole position has no route, ask Jupiter about this much
+
 log = logging.getLogger(__name__)
 
 MAX_ANALYSED_TOKENS = 20  # by value; the rest are counted as skipped
@@ -139,6 +142,25 @@ async def _analyse_holding(
             **unsellable,
         )
 
+    full_unrouted = False
+    if quote is None and quote_error == JUPITER_NO_ROUTES and pos is not None and paper > 0:
+        # No route for the whole position. A small probe tells a size problem (the
+        # position is bigger than what Jupiter can fill) from a token Jupiter won't
+        # route at all, e.g. a copycat stablecoin whose "pool" nobody trades against.
+        small, _ = await jup.sell_quote(mint, balance * min(1.0, PROBE_USD / paper), decimals)
+        if not small:
+            return Holding(
+                **base, status="no_route",
+                status_detail=(
+                    "Jupiter, Solana's main swap router, finds no route to sell this token at any size, "
+                    f"not even ${PROBE_USD:.0f}. Its pools would pay about ${pos.sells[-1].receive_usd:,.0f} "
+                    "if you can trade with them directly, but nothing confirms that."
+                ),
+                jupiter=JupiterCheck(quote_usd=None, model_usd=pos.sells[-1].receive_usd, diff_pct=None, flagged=True),
+                **unsellable,
+            )
+        full_unrouted = True
+
     if pos is not None and pos.sells[-1].receive_usd <= 0 and quote and quote > 0:
         pos = None  # our pools pay nothing (e.g. all dropped as dead), yet Jupiter routes it
     if pos is None:
@@ -178,6 +200,11 @@ async def _analyse_holding(
                                      "confidence_reasons": [*pos.confidence_reasons, r.reason]})
     if r.estimate != full.receive_usd:
         pos = follow_jupiter_headline(pos, r.estimate, r.low, r.high)
+    if full_unrouted:
+        pos = pos.model_copy(update={"confidence": "low", "confidence_reasons": [
+            *pos.confidence_reasons,
+            "Jupiter finds no route for the whole position, only for smaller amounts, so the full-exit figure is unconfirmed.",
+        ]})
     if paper:  # after any Jupiter adjustment, so the flag quotes the same figure as the headline
         risk.exit_cost_flags((1 - r.estimate / paper) * 100, "Selling your whole position", report)
         flags = ctx.flags
