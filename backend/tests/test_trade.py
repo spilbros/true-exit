@@ -74,3 +74,17 @@ def test_round_trip_range_never_tops_out_at_zero_cost():
     t = analyse_trade(pools, 5_000, has_market_price=True, volume_24h_usd=1e7)
     assert t.sell_back_high_usd <= 5_000 * (1 - 0.0005) ** 2
     assert t.sell_back_usd <= t.sell_back_high_usd
+
+
+def test_round_trip_range_drops_the_price_error_on_both_sides():
+    # Deep classic pool: the round trip's only uncertainty is depth, so the range hugs the estimate
+    # instead of reaching up to "no cost at all".
+    t = analyse_trade([bp(1_000_000_000, 100_000_000)], 5_000, has_market_price=True, volume_24h_usd=1e7)
+    assert t
+    assert t.sell_back_high_usd - t.sell_back_usd < 0.001 * t.usd
+    assert t.sell_back_usd - t.sell_back_low_usd < 0.001 * t.usd
+
+
+def test_round_trip_low_never_goes_negative():
+    t = analyse_trade([bp(1_000_000, 1_000)], 50_000, has_market_price=True, volume_24h_usd=1e3)
+    assert t and t.sell_back_low_usd >= 0

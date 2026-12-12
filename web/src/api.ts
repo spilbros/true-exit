@@ -140,6 +140,7 @@ export interface TradeCheck {
   max_buy: MaxSell[];
   max_position: MaxSell[];
   max_safe: MaxSell[];
+  jupiter_adjusted?: boolean;
   curve: RoundTripPoint[];
 }
 export interface JupiterRoundTrip {
@@ -147,6 +148,7 @@ export interface JupiterRoundTrip {
   sell_usd: number | null;
   round_trip_pct: number | null;
   model_round_trip_pct: number;
+  model_sell_usd?: number | null;
   diff_pct: number | null;
   flagged: boolean;
   vs_range: RangePosition | null;

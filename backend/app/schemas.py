@@ -174,6 +174,8 @@ class TradeCheck(BaseModel):
     max_position: list[MaxSell]  # largest position you can exit within the budget
     max_safe: list[MaxSell] = []  # largest buy whose round trip (in and out) stays within the budget
     curve: list[RoundTripPoint]
+    # The headline, range and exit leg were moved to Jupiter's quote; the size tables and curve stay pool-model only.
+    jupiter_adjusted: bool = False
 
 
 class JupiterRoundTrip(BaseModel):
@@ -181,6 +183,7 @@ class JupiterRoundTrip(BaseModel):
     sell_usd: float | None  # USDC Jupiter would give for those tokens
     round_trip_pct: float | None
     model_round_trip_pct: float
+    model_sell_usd: float | None = None  # our pool model's sell-back, before any Jupiter adjustment
     diff_pct: float | None  # model sell-back / Jupiter sell-back - 1, in percent
     flagged: bool
     vs_range: RangePosition | None = None  # Jupiter's sell-back against our sell-back range

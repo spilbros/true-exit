@@ -145,3 +145,9 @@ def test_no_plan_when_one_sell_fits_or_volume_unknown():
     assert small.plan is None
     quiet = analyse_position([bp(1_000_000, 100_000)], 200_000, has_market_price=True, volume_24h_usd=None)
     assert quiet.plan is not None and quiet.plan.days is None
+
+
+def test_a_rounding_size_jupiter_miss_widens_the_range_without_a_warning():
+    r = confidence.reconcile_with_jupiter(100.0, 99.0, 100.0, "high", 100.05)
+    assert r.reason is None and r.confidence == "high"
+    assert (r.estimate, r.low, r.high) == (100.0, 99.0, 100.05)

@@ -70,10 +70,15 @@ class Assessment:
     # The part of the band that is reference-price error (output-weighted). It cancels in
     # a round trip, where the buy and the sell-back meet the same price.
     price_lo: float = 0.0
+    price_hi: float = 0.0
 
 
 def price_band(b: BuiltPool) -> tuple[float, float]:
-    """The reference-price part of a pool's band."""
+    """The reference-price part of a pool's band: it cancels in a round trip.
+    A vetted two-hop band is all price error (the intermediate token's price), so it cancels too;
+    an unknown intermediate's band is mostly its depth, which doesn't."""
+    if b.two_hop and not b.unknown_via:
+        return min(BAND_PRICE[0], BAND_TWO_HOP[0]), max(BAND_PRICE[1], BAND_TWO_HOP[1])
     return BAND_PRICE_ONCHAIN if b.onchain and not b.pool.concentrated else BAND_PRICE
 
 
@@ -116,6 +121,7 @@ def assess(
     lo = sum(o / total * bd[0] for bd, o in zip(bands, outs))
     hi = sum(o / total * bd[1] for bd, o in zip(bands, outs))
     price_lo = sum(o / total * price_band(b)[0] for b, o in zip(pools, outs))
+    price_hi = sum(o / total * price_band(b)[1] for b, o in zip(pools, outs))
     approx = sum(o for b, o in zip(pools, outs) if b.two_hop or b.pool.concentrated) / total
 
     reasons: list[str] = []
@@ -143,11 +149,13 @@ def assess(
     # Selling returns at most the on-screen value, give or take the price error.
     cap = paper_usd * (1 + BAND_PRICE[1]) if paper_usd > 0 else math.inf
     high_usd = min(output_usd * (1 + hi), cap)
-    return Assessment(confidence, output_usd * (1 + lo), max(high_usd, output_usd), tuple(reasons), approx, price_lo)
+    low_usd = max(0.0, output_usd * (1 + lo))  # depth slopes on a huge sell can push the band below -100%
+    return Assessment(confidence, low_usd, max(high_usd, output_usd), tuple(reasons), approx, price_lo, price_hi)
 
 
 # Beyond this gap between our estimate and an out-of-range Jupiter quote, confidence is low.
 JUPITER_GAP_LOW_PCT = 3.0
+JUPITER_GAP_SILENT_PCT = 0.1
 _WEAKER: dict[Confidence, Confidence] = {"high": "medium", "medium": "low", "low": "low"}
 
 
@@ -173,6 +181,8 @@ def reconcile_with_jupiter(
     if quote is None or estimate <= 0 or low <= quote <= high:
         return Reconciled(estimate, low, high, confidence, None)
     gap = abs(quote / estimate - 1) * 100
+    if gap < JUPITER_GAP_SILENT_PCT:  # a rounding-size miss: cover it, but it's not worth a warning
+        return Reconciled(estimate, min(low, quote), max(high, quote), confidence, None)
     if quote > high:  # we were cautious: only a large gap says the model missed something
         conf = _WEAKER[confidence] if gap > JUPITER_GAP_LOW_PCT else confidence
     else:  # we promised more than Jupiter pays

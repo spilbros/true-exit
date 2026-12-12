@@ -20,11 +20,16 @@ const CONFIDENCE_TEXT: Record<Confidence, string> = {
 
 export function confidenceChip(c: Confidence, reasons: string[] = [], compact = false): string {
   const cls = c === "high" ? "chip-fine" : c === "medium" ? "chip-warn" : "chip-loss";
-  const title = [`${c[0].toUpperCase()}${c.slice(1)} confidence.`, CONFIDENCE_TEXT[c], ...reasons].join(" ");
+  // The specific reasons when we have them; the generic description only as a fallback.
+  const title = [`${c[0].toUpperCase()}${c.slice(1)} confidence.`, ...(reasons.length ? reasons : [CONFIDENCE_TEXT[c]])].join(" ");
   return `<span class="chip ${cls}" title="${esc(title)}">${c}${compact ? "" : " confidence"}</span>`;
 }
 
-export function rangeText(low: number, high: number): string {
+/** Above this many times the estimate, a range says nothing useful. */
+const RANGE_TOO_WIDE = 10;
+
+export function rangeText(low: number, high: number, estimate?: number): string {
+  if (estimate != null && high > RANGE_TOO_WIDE * Math.max(estimate, 0.01)) return "too thin to estimate a range: treat it as close to zero";
   return `${usd(low)} – ${usd(high)}`;
 }
 
@@ -49,12 +54,19 @@ export function rangeChip(v: RangePosition | null | undefined): string {
   return `<span class="chip ${cls}" title="${esc(tip)}">${text}</span>`;
 }
 
+/** Our raw pool model against Jupiter's quote: "matches Jupiter" or "our model +0.21%". */
+export function gapText(diffPct: number | null | undefined): string {
+  if (diffPct == null) return "";
+  if (Math.abs(diffPct) < 0.005) return "matches Jupiter";
+  return `our model ${signedPct(diffPct, Math.abs(diffPct) < 10 ? 2 : 1)}`;
+}
+
 export function jupiterLine(j: JupiterCheck | null): string {
   if (!j) return `<span class="text-faint">not checked</span>`;
   if (j.quote_usd == null) return `<span class="chip chip-loss" title="Jupiter found no route to sell this amount for USDC.">no route on Jupiter</span>`;
   const cls = j.flagged ? "chip-loss" : "chip-neutral";
   return `<span class="num text-ink">${usd(j.quote_usd)}</span>
-    <span class="chip ${cls}" title="How far our estimate is from Jupiter's live quote for the same amount.">we're ${signedPct(j.diff_pct)}</span>
+    <span class="chip ${cls}" title="Our pool model, before any adjustment, against Jupiter's live quote for the same amount.">${gapText(j.diff_pct)}</span>
     ${rangeChip(j.vs_range)}`;
 }
 

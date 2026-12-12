@@ -43,7 +43,9 @@ export function lossText(lossPct: number, fine = false): string {
 
 export function signedPct(v: number | null, digits = 1): string {
   if (v == null || !Number.isFinite(v)) return "—";
-  return `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(digits)}%`;
+  const text = Math.abs(v).toFixed(digits);
+  if (Number(text) === 0) return `${text}%`; // never "−0.00%"
+  return `${v > 0 ? "+" : "−"}${text}%`;
 }
 
 export function tokens(v: number): string {

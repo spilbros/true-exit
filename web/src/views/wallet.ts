@@ -328,7 +328,7 @@ function detail(h: Holding): string {
       ${h.status === "analysed" && !h.likely_spam ? `<div data-plan="${esc(h.mint)}">${planFor(h, safePref.get())}</div>` : ""}
       <div>
         <h3 class="label">Full exit: our estimate vs Jupiter</h3>
-        <p class="mt-2 text-sm"><span class="num text-ink">${usd(h.receive_usd)}</span> <span class="text-muted">(${rangeText(h.receive_low_usd, h.receive_high_usd)})</span> ${confidenceChip(e.confidence, e.confidence_reasons)}</p>
+        <p class="mt-2 text-sm"><span class="num text-ink">${usd(h.receive_usd)}</span> <span class="text-muted">(${rangeText(h.receive_low_usd, h.receive_high_usd, h.receive_usd)})</span> ${confidenceChip(e.confidence, e.confidence_reasons)}</p>
         <p class="mt-1 text-sm">Jupiter: ${jupiterLine(h.jupiter)}</p>
       </div>
       <div><h3 class="label mb-3">Risk flags</h3>${flagList(h.flags)}</div>

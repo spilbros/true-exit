@@ -142,6 +142,13 @@ async def resolve(cg: CoinGeckoClient, address: str, rpc: SolanaRPC | None = Non
     return Resolved(address=address, kind="token", symbol=t.get("symbol"))
 
 
+def exit_leg(entry_loss_pct: float, round_trip_pct: float) -> float:
+    """The exit loss that, after `entry_loss_pct` on the way in, adds up to `round_trip_pct`.
+    Losses compound: (1 - rt) = (1 - entry) * (1 - exit)."""
+    kept_in = 1 - entry_loss_pct / 100
+    return (1 - (1 - round_trip_pct / 100) / kept_in) * 100 if kept_in > 0 else round_trip_pct
+
+
 async def trade_check(
     cg: CoinGeckoClient, jup: JupiterClient, mint: str, usd: float, rpc: SolanaRPC | None = None
 ) -> TradeCheckReport:
@@ -156,7 +163,6 @@ async def trade_check(
     jupiter = None
     views = []
     if check is not None:
-        risk.exit_cost_flags(check.round_trip_pct, f"A ${usd:,.0f} round trip (buy, then sell straight back)", ctx.risk)
         sell_split = optimal_split([b.pool for b in pools], check.tokens)
         views = pool_views(pools, sell_split.amounts)
         jup_tokens = await jup.buy_quote_tokens(mint, usd, decimals)
@@ -167,18 +173,27 @@ async def trade_check(
             sell_usd=jup_back,
             round_trip_pct=loss_pct(usd, 1.0, jup_back) if jup_back else None,
             model_round_trip_pct=check.round_trip_pct,
+            model_sell_usd=check.sell_back_usd,
             diff_pct=diff,
             flagged=diff is None or abs(diff) > JUPITER_FLAG_DIFF_PCT,
             vs_range=range_position(jup_back, check.sell_back_low_usd, check.sell_back_high_usd),
         )
         r = confidence.reconcile_with_jupiter(
             check.sell_back_usd, check.sell_back_low_usd, check.sell_back_high_usd, check.confidence, jup_back)
-        if r.reason:
+        if not r.reason:  # at most a silent widening to cover a rounding-size miss
+            check = check.model_copy(update={"sell_back_low_usd": r.low, "sell_back_high_usd": r.high})
+        else:
+            round_trip = loss_pct(usd, 1.0, r.estimate)
             check = check.model_copy(update={
                 "sell_back_usd": r.estimate, "sell_back_low_usd": r.low, "sell_back_high_usd": r.high,
-                "round_trip_pct": loss_pct(usd, 1.0, r.estimate), "confidence": r.confidence,
-                "confidence_reasons": [*check.confidence_reasons, r.reason],
+                "round_trip_pct": round_trip, "exit_loss_pct": exit_leg(check.entry_loss_pct, round_trip),
+                "confidence": r.confidence, "confidence_reasons": [*check.confidence_reasons, r.reason],
+                "jupiter_adjusted": r.estimate != check.sell_back_usd,
             })
+        # After any Jupiter adjustment, so the flag quotes the same round trip as the headline.
+        risk.exit_cost_flags(
+            check.round_trip_pct, f"A ${usd:,.0f} round trip (buy now, sell later at today's price and liquidity)", ctx.risk
+        )
     return TradeCheckReport(
         token=TokenSummary(
             mint=mint, symbol=t.get("symbol") or "?", name=t.get("name") or "", decimals=decimals,

@@ -1,8 +1,8 @@
 import { ApiError, api, type PoolView, type TradeCheckReport } from "../api";
 import { SizeChart } from "../chart";
-import { cents, esc, lossText, parseAmount, pct, price, sev, short, validAmount, signedPct, tokens, usd } from "../format";
+import { cents, esc, lossText, parseAmount, pct, price, sev, short, validAmount, tokens, usd } from "../format";
 import type { Cleanup } from "../main";
-import { checkGrid, confidenceChip, errorBox, flagList, jupiterSwapUrl, metaLine, poolTable, priceSource, rangeChip, rangeText, safePref, skeleton, type SafeBudget, budgetToggle, exitFeePct, feeDominated, limitValue, USDC } from "../ui";
+import { checkGrid, confidenceChip, errorBox, flagList, gapText, jupiterSwapUrl, metaLine, poolTable, priceSource, rangeChip, rangeText, safePref, skeleton, type SafeBudget, budgetToggle, exitFeePct, feeDominated, limitValue, USDC } from "../ui";
 
 const PRESETS = [500, 5_000, 25_000, 50_000];
 const DEFAULT_USD = 5_000;
@@ -143,6 +143,7 @@ function renderSafe(box: HTMLElement, r: TradeCheckReport, use: (size: number) =
     const budget = safePref.get();
     const size = c.max_safe.find((m) => m.max_loss_pct === budget)?.sell_usd ?? 0;
     const cheapest = c.curve.length ? c.curve[0].round_trip_pct : null;
+    const oneWay = c.max_buy.find((m) => m.max_loss_pct === budget)?.sell_usd ?? 0;
     const reachable = size >= 10; // the curve starts at $10; below that the answer is "fees eat the budget"
     box.innerHTML = `
     <section class="mt-10" aria-labelledby="safe-title">
@@ -159,7 +160,7 @@ function renderSafe(box: HTMLElement, r: TradeCheckReport, use: (size: number) =
         <span class="flex items-center gap-2">Loss budget, in and out ${budgetToggle(budget, "Loss budget for max safe size")}</span>
         ${reachable ? `<button type="button" class="link" data-safe-use>Check ${usd(size)} below</button>` : ""}
       </div>
-      <p class="mt-2 max-w-2xl text-xs text-faint">At today's liquidity and price: buying moves the price up, selling later moves it back down, and both legs pay pool fees. Price changes in between aren't included.</p>
+      <p class="mt-2 max-w-2xl text-xs text-faint">Round trip: getting in and getting out together, at today's liquidity and price. Buying moves the price up, selling later moves it back down, and both legs pay pool fees. Price changes in between aren't included.${oneWay >= 10 ? ` One way only (just the buy): up to <span class="num">${usd(oneWay)}</span> at ${budget}%.` : ""}</p>
     </section>`;
     box.querySelectorAll<HTMLButtonElement>("[data-budget]").forEach((b) =>
       b.addEventListener("click", () => {
@@ -200,7 +201,7 @@ function result(r: TradeCheckReport): string {
     </div>
     <p class="mt-4 max-w-2xl text-sm text-muted">At today's liquidity, before the price moves at all. Buying ${usd(c.usd)} gets you
       <span class="num text-ink-2">${tokens(c.tokens)} ${esc(r.token.symbol)}</span>; selling them into the same pools returns
-      <span class="num text-ink-2">${usd(c.sell_back_usd)}</span> (${rangeText(c.sell_back_low_usd, c.sell_back_high_usd)}). ${confidenceChip(c.confidence, c.confidence_reasons)}</p>
+      <span class="num text-ink-2">${usd(c.sell_back_usd)}</span> (${rangeText(c.sell_back_low_usd, c.sell_back_high_usd, c.sell_back_usd)}). ${confidenceChip(c.confidence, c.confidence_reasons)}</p>
 
     <dl class="mt-8 grid border-y border-rule sm:grid-cols-3">
       <div class="py-4 sm:border-r sm:border-rule sm:pr-6">
@@ -216,7 +217,8 @@ function result(r: TradeCheckReport): string {
       <div class="border-t border-rule py-4 sm:border-t-0 sm:pl-6">
         <dt class="label" title="Jupiter's live quotes: buy with USDC, then sell those tokens back to USDC.">Jupiter, same round trip</dt>
         <dd class="num mt-1 text-xl text-ink">${j?.round_trip_pct != null ? lossText(j.round_trip_pct, true) : `<span class="chip chip-loss">no route on Jupiter</span>`}</dd>
-        ${j?.sell_usd != null ? `<dd class="mt-1 text-sm text-muted">Sells back for <span class="num">${cents(j.sell_usd)}</span> vs our <span class="num">${cents(c.sell_back_usd)}</span>: we're <span class="num ${j.flagged ? "loss" : ""}">${signedPct(j.diff_pct, Math.abs(j.diff_pct ?? 0) < 1 ? 2 : 1)}</span> off. ${rangeChip(j.vs_range)}</dd>` : ""}
+        ${j?.sell_usd != null ? `<dd class="mt-1 text-sm text-muted">Sells back for <span class="num">${cents(j.sell_usd)}</span> vs our model's <span class="num">${cents(j.model_sell_usd ?? c.sell_back_usd)}</span>: <span class="num ${j.flagged ? "loss" : ""}">${gapText(j.diff_pct)}</span>. ${rangeChip(j.vs_range)}</dd>` : ""}
+        ${c.jupiter_adjusted ? `<dd class="mt-1 text-xs text-muted">The headline above uses Jupiter's figure, the more cautious of the two.</dd>` : ""}
       </div>
     </dl>
 
@@ -238,6 +240,7 @@ function result(r: TradeCheckReport): string {
     </div>
     <div class="min-w-0 space-y-8">
       ${limitTables(c.max_buy, c.max_position, r.pools)}
+      ${c.jupiter_adjusted ? `<p class="text-xs text-muted">These limits and the chart come from our pool model only. At your size Jupiter's quote differed from it, so the headline uses Jupiter's figure.</p>` : ""}
     </div>
   </section>
 
@@ -265,11 +268,10 @@ function limitTables(buy: Limit[], sell: Limit[], pools: PoolView[]): string {
     ? `<p class="mt-2 text-xs text-muted">Every limit includes pool fees: the pools here charge about ${pct(fee, 2)} each way, so a budget close to that buys very little (greyed).</p>`
     : "";
   if (same) {
-    return `${limits("Largest size that costs at most", buy, "to get in or out", fee)}
-      <p class="mt-2 text-xs text-muted">Getting in and getting out cost the same here: in classic pools a buy and a sell of the same size move the price by the same amount.</p>${feeNote}`;
+    return `${limits("One way: largest single buy or sell that costs at most", buy, "one way", fee)}${feeNote}`;
   }
-  return `${limits("Largest buy that costs at most", buy, "to get in", fee)}
-    ${limits("Largest position you can sell for at most", sell, "to get out", fee)}${feeNote}`;
+  return `${limits("One way: largest single buy that costs at most", buy, "to get in", fee)}
+    ${limits("One way: largest position you can sell for at most", sell, "to get out", fee)}${feeNote}`;
 }
 
 function limits(title: string, rows: Limit[], suffix: string, fee: number): string {

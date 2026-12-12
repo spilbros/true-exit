@@ -101,7 +101,7 @@ def intro_action(base_url: str, report: TradeCheckReport) -> dict:
     t = report.token
     block = buy_block_reason(report)
     safe = None if block else max_safe_usd(report)
-    buy = [_buy_link(t.mint, safe, f"Buy max safe {_usd(safe)}")] if safe else []
+    buy = [_buy_link(t.mint, safe, f"Buy max safe {_usd(safe)} (≤{SAFE_BUDGET_PCT:g}% round trip)")] if safe else []
     return {
         "type": "action",
         "icon": base_url + ICON_PATH,

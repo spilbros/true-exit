@@ -126,7 +126,7 @@ def test_no_way_back_out_withholds_the_buy():
 def test_intro_offers_the_max_safe_buy(monkeypatch, tmp_path):
     with client(monkeypatch, tmp_path) as c:
         a = c.get(f"/api/actions/token/{MINT}").json()
-    assert a["links"]["actions"][-1] == {"type": "transaction", "label": "Buy max safe $354",
+    assert a["links"]["actions"][-1] == {"type": "transaction", "label": "Buy max safe $354 (≤3% round trip)",
                                          "href": f"/api/actions/buy/{MINT}?usd=354"}
 
 
@@ -221,3 +221,11 @@ def test_sell_route_validates_part_and_account_and_chains_to_sold(monkeypatch, t
     assert ok.json()["links"]["next"]["href"].startswith("/api/actions/sold/")
     assert no_acc.status_code == 400 and bad_part.status_code == 422
     assert done.json()["title"] == "Sold PUNCH"
+
+
+def test_exit_leg_compounds_back_to_the_round_trip():
+    import pytest
+    from app.services.token import exit_leg
+    leg = exit_leg(2.0, 10.0)
+    assert (1 - 0.02) * (1 - leg / 100) == pytest.approx(0.90)
+    assert exit_leg(0.0, 5.0) == pytest.approx(5.0)

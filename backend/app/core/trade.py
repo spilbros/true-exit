@@ -119,10 +119,11 @@ def analyse_trade(
         sell_back_usd=back,
         # Range of the round trip: both legs' depth errors compound, but their price error
         # cancels (the buy and the sell-back meet the same reference price).
-        sell_back_low_usd=min(back * (entry_a.low_usd / buy.output_usd - entry_a.price_lo)
-                              * (exit_a.low_usd / back - exit_a.price_lo), back) if back and buy.output_usd else 0.0,
+        sell_back_low_usd=max(0.0, min(back * (entry_a.low_usd / buy.output_usd - entry_a.price_lo)
+                              * (exit_a.low_usd / back - exit_a.price_lo), back)) if back and buy.output_usd else 0.0,
         sell_back_high_usd=max(min(
-            back * (entry_a.high_usd / buy.output_usd) * (exit_a.high_usd / back), ceiling
+            back * (entry_a.high_usd / buy.output_usd - entry_a.price_hi) * (exit_a.high_usd / back - exit_a.price_hi),
+            ceiling,
         ), back) if back and buy.output_usd else 0.0,
         exit_loss_pct=loss_pct(tokens, price, back),
         round_trip_pct=loss_pct(usd, 1.0, back),
