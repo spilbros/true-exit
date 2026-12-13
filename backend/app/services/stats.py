@@ -21,6 +21,9 @@ CREATE TABLE IF NOT EXISTS wallet_checks (
 """
 
 
+CUSTODY_PAPER_USD = 100_000_000
+
+
 class Stats:
     def __init__(self, path: Path | str) -> None:
         if str(path) != ":memory:":
@@ -42,13 +45,17 @@ class Stats:
         )
 
     def summary(self) -> dict:
-        n, paper, receive, since, checks = self._db.execute(
+        """Totals over traders' wallets: exchange and custody wallets (over CUSTODY_PAPER_USD
+        on paper) leave through the exchange, and one of them would swamp every total."""
+        n, paper, receive, since, checks, gap = self._db.execute(
             "SELECT COUNT(*), COALESCE(SUM(paper_usd), 0), COALESCE(SUM(receive_usd), 0), MIN(first_at), "
-            "COALESCE(SUM(checks), 0) FROM wallet_checks"
+            "COALESCE(SUM(checks), 0), COALESCE(MAX(paper_usd - receive_usd), 0) "
+            "FROM wallet_checks WHERE paper_usd <= ?", (CUSTODY_PAPER_USD,)
         ).fetchone()
         return {
             "wallets": n, "checks": checks, "paper_usd": round(paper, 2),
             "lost_usd": round(max(paper - receive, 0), 2), "since": since,
+            "largest_gap_usd": round(max(gap, 0), 2),
         }
 
     def close(self) -> None:

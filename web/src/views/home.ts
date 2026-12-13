@@ -105,7 +105,7 @@ async function loadStats(view: HTMLElement): Promise<void> {
     if (!el || s.wallets < STATS_MIN_WALLETS) return;
     el.innerHTML = `<span class="num text-ink-2">${s.wallets.toLocaleString("en-US")}</span> wallets checked so far, holding
       <span class="num text-ink-2">${usd(s.paper_usd, { compact: true })}</span> on paper.
-      <span class="num loss">${usd(s.lost_usd, { compact: true })}</span> of it would not come back out if sold today.`;
+      <span class="num loss">${usd(s.lost_usd, { compact: true })}</span> of it would not come back out if sold today.${s.largest_gap_usd && s.largest_gap_usd >= 100 ? ` The largest gap in one wallet: <span class="num loss">${usd(s.largest_gap_usd, { compact: true })}</span>.` : ""}`;
     el.classList.remove("hidden");
   } catch {
     /* the counter is optional */

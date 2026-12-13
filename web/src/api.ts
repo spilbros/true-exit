@@ -235,6 +235,7 @@ export interface UsageStats {
   paper_usd: number;
   lost_usd: number;
   since: number | null;
+  largest_gap_usd?: number;
 }
 
 export interface Example {
