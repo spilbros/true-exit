@@ -32,6 +32,8 @@ TTL_HOLDERS = 30 * 60
 TTL_TOKEN_INFO = 6 * 3600
 TTL_LIQUIDITY_EVENTS = 10 * 60
 TTL_SEARCH = 10 * 60
+TTL_PAST_TRADES = 7 * 24 * 3600  # a closed time window of trades never changes
+TRADES_PER_PAGE = 300  # max for the trades endpoints
 
 
 # Text fields CoinGecko returns HTML-escaped ("S&amp;P"); the UI escapes on output itself.
@@ -116,17 +118,47 @@ class CoinGeckoClient:
         d = await self._get(f"/networks/{NETWORK}/tokens/{mint}")
         return d["data"]["attributes"]
 
-    async def tokens_liquidity(self, mints: list[str]) -> dict[str, float]:
-        """total_reserve_in_usd per mint from /tokens/multi (up to 50 per call)."""
-        out: dict[str, float] = {}
+    async def tokens_multi(self, mints: list[str]) -> dict[str, dict]:
+        """Token attributes per mint from /tokens/multi (30 per call)."""
+        out: dict[str, dict] = {}
         for i in range(0, len(mints), TOKENS_MULTI_MAX):
             chunk = mints[i : i + TOKENS_MULTI_MAX]
             d = await self._get(f"/networks/{NETWORK}/tokens/multi/{','.join(chunk)}")
             for t in d.get("data") or []:
                 a = t.get("attributes") or {}
                 if a.get("address"):
-                    out[a["address"]] = float(a.get("total_reserve_in_usd") or 0)
+                    out[a["address"]] = a
         return out
+
+    async def tokens_liquidity(self, mints: list[str]) -> dict[str, float]:
+        """total_reserve_in_usd per mint from /tokens/multi."""
+        return {m: float(a.get("total_reserve_in_usd") or 0) for m, a in (await self.tokens_multi(mints)).items()}
+
+    async def wallet_trades(self, wallet: str, start: int, end: int, *, max_pages: int = 4) -> list[dict]:
+        """The wallet's swaps between two unix times (at most 30 days apart), newest first.
+        Each leg of a routed swap is its own trade, sharing the tx_hash."""
+        out: list[dict] = []
+        cursor = None
+        for _ in range(max_pages):
+            params: dict[str, Any] = {"from": start, "to": end, "per_page": TRADES_PER_PAGE}
+            if cursor:
+                params["cursor"] = cursor
+            d = await self._get(f"/networks/{NETWORK}/wallets/{wallet}/trades", params=params)
+            out.extend(d.get("data") or [])
+            cursor = (d.get("meta") or {}).get("next_cursor")
+            if not cursor:
+                break
+        return out
+
+    async def pool_trades_range(self, pool: str, start: int, end: int) -> list[dict]:
+        """A pool's trades between two unix times, newest first (one page of 300).
+        A window in the past never changes, so it is cached for days."""
+        d = await self._get(
+            f"/networks/{NETWORK}/pools/{pool}/trades/range",
+            params={"from": start, "to": end, "per_page": TRADES_PER_PAGE},
+            ttl=TTL_PAST_TRADES,
+        )
+        return d.get("data") or []
 
     async def token_prices(self, mints: list[str]) -> dict[str, float]:
         """Aggregated USD price per mint (/simple/token_price, CoinGecko's cross-market

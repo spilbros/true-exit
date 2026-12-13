@@ -21,6 +21,9 @@ const SOURCES: [string, string, string][] = [
   ["CoinGecko", "/onchain/networks/solana/tokens/{mint}/top_holders", "Top-40 holders for concentration, excluding labelled pools"],
   ["CoinGecko", "/onchain/networks/solana/pools/{pool}/liquidity_events", "Liquidity pulled from PumpSwap pools in the last 7 days"],
   ["CoinGecko", "/onchain/wallets/{wallet}/balances", "What a wallet holds"],
+  ["CoinGecko", "/onchain/networks/solana/wallets/{wallet}/trades", "Slippage receipt: the wallet's swaps of the last 30 days, each leg with its pool, block and fill price"],
+  ["CoinGecko", "/onchain/networks/solana/pools/{pool}/trades/range", "Slippage receipt: the pool's trades in the 15 minutes before each swap, for the price just before it"],
+  ["CoinGecko", "/onchain/networks/solana/tokens/multi/{mints}", "Liquidity of paired tokens; symbols on the receipt"],
   ["CoinGecko", "/onchain/pools/megafilter, /onchain/networks/solana/dexes/pump-fun/pools", "Accuracy check only: dead tokens (pool balances but no trades in 24h) and tokens still on the bonding curve"],
   ["CoinGecko", "/onchain/search/pools", "Symbol search: every matching token, ranked by 24h volume so copycats sink"],
   ["Jupiter", "lite-api /swap/v1/quote", "A live quote for the same sell: the reference every estimate is checked against"],
@@ -47,6 +50,7 @@ export function renderMethodology(view: HTMLElement): () => void {
         <li><a class="link text-muted" href="#accuracy">Accuracy</a></li>
         <li><a class="link text-muted" href="#live">Live checks</a></li>
         <li><a class="link text-muted" href="#model">How an exit is estimated</a></li>
+        <li><a class="link text-muted" href="#receipt">Slippage receipt</a></li>
         <li><a class="link text-muted" href="#risk">Risk checks</a></li>
         <li><a class="link text-muted" href="#sources">Data sources</a></li>
         <li><a class="link text-muted" href="#limits">Limits</a></li>
@@ -72,6 +76,7 @@ export function renderMethodology(view: HTMLElement): () => void {
         <div class="skeleton h-32"></div>
       </section>
       ${modelSection()}
+      ${receiptSection()}
       ${riskSection()}
       ${sourcesSection()}
       <section id="limits" class="mt-16 scroll-mt-8">
@@ -82,9 +87,16 @@ export function renderMethodology(view: HTMLElement): () => void {
     </div>
   </article>`;
 
+  // The accuracy blocks load after the page and push the sections below them down:
+  // keep a link to a lower section (#receipt) on its target once they're in.
+  const keepAnchor = () => {
+    const id = decodeURIComponent(location.hash.slice(1));
+    if (!ctrl.signal.aborted && id && id !== "accuracy") document.getElementById(id)?.scrollIntoView();
+  };
   api
     .accuracy(ctrl.signal)
     .then((a) => renderAccuracy(view.querySelector("[data-accuracy]")!, a))
+    .finally(keepAnchor)
     .catch((e) => {
       if (ctrl.signal.aborted) return;
       view.querySelector("[data-accuracy]")!.innerHTML = `<p class="text-muted">${esc(
@@ -95,7 +107,8 @@ export function renderMethodology(view: HTMLElement): () => void {
     .then(([day, all]) => renderLive(view.querySelector("[data-live-accuracy]")!, day, all))
     .catch(() => {
       if (!ctrl.signal.aborted) view.querySelector("[data-live-accuracy]")!.innerHTML = "";
-    });
+    })
+    .finally(keepAnchor);
   return () => ctrl.abort();
 }
 
@@ -476,6 +489,24 @@ function modelSection(): string {
         </ul>
         <p>The top of the range never goes above the paper value plus 1.5%. Confidence is <em>high</em> when 90% or more of the money comes from classic pools, <em>medium</em> otherwise, and <em>low</em> when inputs are missing: no trades in 24 hours, or a sell bigger than all the liquidity CoinGecko sees (range at least ±25%).</p>`)}
       ${step(7, "Check it against Jupiter", `<p>For every full-position estimate, round trip and sell quote we also ask Jupiter for a live quote and show both. We never show a headline above what Jupiter pays, or a range that leaves out its quote: whenever Jupiter pays less than our estimate (by 0.1% or more), the headline is Jupiter's figure; when it falls outside our range, the range is also widened to cover it and confidence drops (to low when they differ by more than 3%). The accuracy figures above score the pool model alone, before this step. A gap over 20% is flagged. If Jupiter refuses to trade the token, the position is shown as blocked and counted as $0. If Jupiter has no route for the whole position, we ask about $10 of it: no route there either counts as $0; a route for the small piece means the position is bigger than the pools can fill, and our figure is shown at low confidence. If we find no pools but Jupiter has a route, we show Jupiter's number.</p>`)}
+    </ol>
+  </section>`;
+}
+
+function receiptSection(): string {
+  return `
+  <section id="receipt" class="mt-16 scroll-mt-8">
+    <h2 class="font-display text-2xl font-semibold">Slippage receipt</h2>
+    <p class="mt-3 text-ink-2">The exit report looks forward; the receipt looks back: what a wallet's own swaps of the last 30 days paid over the market price at the moment they were made.</p>
+    <ol class="mt-6 border-b border-rule">
+      ${step(1, "Read the wallet's swaps", `<p>CoinGecko lists every DEX trade the wallet made in the window, one record per pool: a swap routed SOL → USDC → token is one transaction with two legs. We group legs by transaction and check the largest 40 swaps (each leg costs one more call); the page says what share of the wallet's volume that covers.</p>`)}
+      ${step(2, "Find the price just before", `<p>A swap's own fill is moved by the swap itself, so the reference has to come from before it. For each leg we read the same pool's trades in the 15 minutes before and keep only those in <em>earlier blocks</em>: anything in the same block, the swap itself or a sandwich around it, never sets the reference. A buy fills above the pool's mid price and a sell below it, so the reference is the average of the pool's last buy and last sell:</p>
+        ${formula("mid = (last buy price + last sell price) / 2")}
+        <p>Prices are in the pool's own quote token (SOL, USDC…), as CoinGecko reports them, so a move in SOL's dollar price between the two trades doesn't count as slippage.</p>`)}
+      ${step(3, "Price the gap", `<p>For a leg of <span class="num">V</span> dollars filled at price <span class="num">p</span>:</p>
+        ${formula("buy: overpaid = V · (1 − mid / p)    sell: overpaid = V · (mid / p − 1)")}
+        <p>A swap's cost is the sum over its legs, as a share of its largest leg. It includes the pool fee, the swap's own price impact, and anything that moved the price against it in between, including a sandwich. It doesn't include fees taken outside the pool, such as a trading bot's or a wallet's swap fee. A negative figure means the swap did better than the price before it.</p>`)}
+      ${step(4, "Count only what we can stand behind", `<p><em>High</em>: the pool traded both ways within a minute before the swap. <em>Medium</em>: within 5 minutes. <em>Low</em>: the last trades were one-sided or older, so the price may simply have drifted in a thin pool; these swaps are listed, greyed, and left out of the total. A swap with no pool trade in the 15 minutes before has no reference at all and is left out too.</p>`)}
     </ol>
   </section>`;
 }

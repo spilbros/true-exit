@@ -6,6 +6,7 @@ import { renderHome } from "./views/home";
 import { renderMethodology } from "./views/methodology";
 import { renderToken } from "./views/token";
 import { renderWallet } from "./views/wallet";
+import { renderReceipt } from "./views/receipt";
 
 export type Cleanup = () => void;
 
@@ -134,9 +135,14 @@ function render(): void {
   const path = location.pathname;
   const wallet = path.match(/^\/wallet\/([1-9A-HJ-NP-Za-km-z]{32,44})\/?$/);
   const token = path.match(/^\/token\/([1-9A-HJ-NP-Za-km-z]{32,44})\/?$/);
+  const receipt = path.match(/^\/wallet\/([1-9A-HJ-NP-Za-km-z]{32,44})\/receipt\/?$/);
   const blink = path.match(/^\/blink\/(sell\/)?([1-9A-HJ-NP-Za-km-z]{32,44})\/?$/);
 
-  if (wallet || token) {
+  if (receipt) {
+    root.innerHTML = shell(`<div data-view></div>`, true);
+    cleanup = renderReceipt(root.querySelector<HTMLElement>("[data-view]")!, receipt[1]);
+    document.title = "Slippage receipt · TrueExit";
+  } else if (wallet || token) {
     root.innerHTML = shell(`<div data-view></div>`, true);
     const view = root.querySelector<HTMLElement>("[data-view]")!;
     cleanup = wallet ? renderWallet(view, wallet[1]) : renderToken(view, token![1]);
@@ -166,7 +172,10 @@ function render(): void {
     document.title = "Not found · TrueExit";
   }
   bindSearch(root);
-  window.scrollTo(0, 0);
+  // A link to a section (/methodology#receipt) lands on it; anything else starts at the top.
+  const target = location.hash.length > 1 ? document.getElementById(decodeURIComponent(location.hash.slice(1))) : null;
+  if (target) target.scrollIntoView();
+  else window.scrollTo(0, 0);
 }
 
 // Internal links navigate without a page load.

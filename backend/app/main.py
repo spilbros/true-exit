@@ -25,7 +25,7 @@ from app.clients.jupiter import JupiterClient
 from app.clients.solana_rpc import SolanaRPC
 from app.config import coingecko_api_key, data_dir, examples_refresh_hours, public_base_url, solana_rpc_url
 from app.schemas import (
-    Examples, MaxSafeAnswer, PortfolioReport, ReportMeta, Resolved, SearchResults, SellQuote, Source, TradeCheckReport, Verification,
+    Examples, MaxSafeAnswer, PortfolioReport, ReceiptReport, ReportMeta, Resolved, SearchResults, SellQuote, Source, TradeCheckReport, Verification,
 )
 from app.services import demo_finder
 from app.services import og, public_api
@@ -36,6 +36,7 @@ from app.services.live_accuracy import WINDOWS as LIVE_WINDOWS, LiveAccuracy
 from app.services.stats import Stats
 from app.services import token as token_service
 from app.services.portfolio import build_report
+from app.services.receipt import build_receipt
 
 log = logging.getLogger("trueexit")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -236,6 +237,17 @@ async def portfolio(wallet: str = Path(description="Solana wallet address")) -> 
     except Exception:
         log.exception("stats record failed")
     _log_live(report)
+    return report
+
+
+@app.get("/api/receipt/{wallet}", response_model=ReceiptReport)
+async def receipt(wallet: str = Path(description="Solana wallet address")) -> ReceiptReport:
+    """What the wallet's largest swaps of the last 30 days paid over the pool price just before each."""
+    _check_address(wallet)
+    report = await _run(f"receipt {wallet}", build_receipt, wallet)
+    m = report.meta
+    log.info("receipt %s: %d swaps found, %d checked, coingecko %d calls + %d cached, %d ms",
+             wallet, report.swaps_found, report.swaps_checked, m.coingecko_calls, m.coingecko_cache_hits, m.duration_ms)
     return report
 
 

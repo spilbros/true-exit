@@ -18,6 +18,8 @@ Built for the [CoinGecko x Superteam hackathon](https://superteam.fun/earn/listi
 
 **Solana Blink: check, then buy.** The pre-trade check as a blink: a link that wallets open as a card with buttons. Pick a size and the result appears in the card; only then does it offer the buy, with the cost on the button ("Buy $500 · −3.4% round trip", or "Buy max safe $2,378"). The buy is a Jupiter swap from SOL that your own wallet signs. It is withheld, with the reason shown, when the token has freeze authority, is flagged as a honeypot, or has no route back out. A second blink sells: from any wallet position (or `/blink/sell/{mint}`), **Sell max safe** sells the largest size that loses at most 3% right now, capped at what you hold, or 25%, 50% or all of it; proceeds arrive as USDC and the wallet prompt states the amount and the expected loss.
 
+**Slippage receipt.** The look back: what the wallet's own swaps of the last 30 days paid over the market price at the moment they were made. Each of the 40 largest swaps is priced pool by pool against the same pool's last buy and sell in *earlier blocks*, so the swap's own price impact (or a sandwich in its block) never sets the reference. The total counts only swaps whose pool traded both ways within 5 minutes before; the rest are listed, greyed out, as low confidence. Every swap links to Solscan and every pool to GeckoTerminal. `/wallet/{address}/receipt`.
+
 **Methodology & accuracy.** A public page with the formulas, data sources and limits, and the results of selling the same amounts through our model and through Jupiter.
 
 | | |
@@ -92,6 +94,9 @@ CoinGecko's onchain (GeckoTerminal) data is the input to the exit model: without
 | `networks/solana/tokens/{mint}/info` | Mint/freeze authority, honeypot check, developer holdings | 6 h |
 | `networks/solana/tokens/{mint}/top_holders?holders=40` | Holder concentration (labelled pools excluded) and "you're a top holder" | 30 min |
 | `networks/solana/pools/{pool}/liquidity_events` | Liquidity pulled from PumpSwap pools in the last 7 days | 10 min |
+| `networks/solana/wallets/{wallet}/trades?from=&to=` | Slippage receipt: every swap leg of the last 30 days, with pool, block and fill price | 60 s |
+| `networks/solana/pools/{pool}/trades/range?from=&to=` | Slippage receipt: the pool's trades in the 15 minutes before each swap, for the price just before it | 7 days (a past window doesn't change) |
+| `networks/solana/tokens/multi/{mints}` | Liquidity of unchecked pair tokens; symbols on the receipt | 60 s |
 | `networks/solana/trending_pools`, `networks/solana/pools?sort=h24_volume_usd_desc` | The accuracy sample and the example wallets on the home page | — |
 | `networks/solana/dexes/pump-fun/pools`, `pools/megafilter` (Analyst plan) | Accuracy edge cases: bonding-curve tokens, and dead tokens (real pool balances, no trades in 24h, over 30 days old) | — |
 

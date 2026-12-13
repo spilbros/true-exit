@@ -190,7 +190,8 @@ function reportView(r: PortfolioReport): string {
 
   return `
   <section class="reveal">
-    <p class="label">Wallet <a class="link num normal-case" href="https://solscan.io/account/${esc(r.wallet)}" target="_blank" rel="noopener">${esc(short(r.wallet))}</a></p>
+    <p class="label">Wallet <a class="link num normal-case" href="https://solscan.io/account/${esc(r.wallet)}" target="_blank" rel="noopener">${esc(short(r.wallet))}</a>
+      · <a class="link normal-case" href="/wallet/${esc(r.wallet)}/receipt" data-nav>slippage receipt</a></p>
     <div class="mt-4 flex flex-wrap items-end gap-x-8 gap-y-3">
       <p class="num text-figure font-medium text-ink" data-figure>${usd(r.receive_usd)}</p>
       <h1 class="max-w-md pb-2 text-2xl font-medium sm:text-3xl">is what you'd actually get for <span class="num">${usd(r.paper_usd)}</span> on paper.</h1>

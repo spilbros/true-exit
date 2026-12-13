@@ -149,7 +149,7 @@ class Source(BaseModel):
     provider: Literal["coingecko", "jupiter", "solana_rpc"]
     endpoint: str  # template, e.g. "GET /api/v3/onchain/networks/solana/tokens/{address}/pools"
     label: str  # what it gives us, in plain words
-    role: Literal["market", "risk", "balances", "quote", "other"]  # which numbers it feeds
+    role: Literal["market", "risk", "balances", "quote", "trades", "other"]  # which numbers it feeds
     url: str | None  # the request, without credentials; None for RPC (the RPC URL can hold a key)
     check_url: str | None  # a public page with the same data, no key needed
     fetched_at: str | None  # when the provider answered (for a cached answer: when first fetched)
@@ -359,3 +359,53 @@ class Example(BaseModel):
 class Examples(BaseModel):
     generated_at: str | None  # None: built-in list, no figures
     examples: list[Example]
+
+
+class ReceiptLeg(BaseModel):
+    """One pool hop of a swap, priced against the pool just before it."""
+
+    pool: str
+    dex: str | None
+    side: Literal["buy", "sell"]  # of the pool's base token
+    token_symbol: str
+    fill_price: float  # what this hop filled at, in price_unit per token
+    ref_price: float | None  # the pool's mid just before: mean of its last buy and sell in earlier blocks
+    price_unit: str
+    volume_usd: float
+    cost_usd: float | None  # paid over ref_price; negative = better than it
+    ref_age_s: float | None
+    two_sided: bool | None
+    confidence: Literal["high", "medium", "low"] | None
+
+
+class ReceiptSwap(BaseModel):
+    tx: str
+    time: str
+    paid_symbol: str
+    paid_mint: str
+    got_symbol: str
+    got_mint: str
+    volume_usd: float  # the largest hop
+    cost_usd: float | None  # all hops added up; None when a hop has no reference
+    cost_pct: float | None
+    confidence: Literal["high", "medium", "low"] | None  # the weakest hop
+    ref_age_s: float | None
+    legs: list[ReceiptLeg]
+
+
+class ReceiptReport(BaseModel):
+    wallet: str
+    days: int
+    swaps_found: int
+    volume_found_usd: float
+    swaps_checked: int  # the largest ones, up to a cap
+    volume_checked_usd: float
+    counted_swaps: int  # high or medium confidence: these make the headline
+    counted_volume_usd: float
+    overpaid_usd: float
+    overpaid_pct: float | None
+    low_swaps: int
+    low_overpaid_usd: float
+    unscored_swaps: int
+    swaps: list[ReceiptSwap]  # most overpaid first
+    meta: ReportMeta

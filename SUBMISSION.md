@@ -18,7 +18,7 @@ TODO
 **TrueExit** — the price on screen isn't what you get: TrueExit shows what a Solana wallet or position would actually pay out if you sold it today, the largest size you can get in and out of for under 3%, and which tokens you can't exit at all, with every number checked against a live Jupiter quote.
 
 ## What role does CoinGecko API play? *
-CoinGecko's onchain (GeckoTerminal) data is the input to the exit model; without it there is nothing to compute. For a wallet we read its holdings, then for each token every pool it trades in, the balances on both sides of each pool, its fee and 24h volume, and the prices of the tokens those pools pair with. From that we simulate a sell split across all pools the way a router would. Token info and top holders drive the risk flags (mint/freeze authority, honeypot, developer share, holder concentration), liquidity events catch liquidity pulled this week, and pool search powers symbol lookup with copycats ranked down. The accuracy check samples its tokens from CoinGecko's top, trending, pump.fun and megafilter listings.
+CoinGecko's onchain (GeckoTerminal) data is the input to the exit model; without it there is nothing to compute. For a wallet we read its holdings, then for each token every pool it trades in, the balances on both sides of each pool, its fee and 24h volume, and the prices of the tokens those pools pair with. From that we simulate a sell split across all pools the way a router would. Token info and top holders drive the risk flags (mint/freeze authority, honeypot, developer share, holder concentration), liquidity events catch liquidity pulled this week, and pool search powers symbol lookup with copycats ranked down. The slippage receipt looks back: the wallet's own swaps of the last 30 days, each priced against the same pool's trades in the blocks just before it. The accuracy check samples its tokens from CoinGecko's top, trending, pump.fun and megafilter listings.
 
 Endpoints (all `/api/v3/onchain/...` unless noted):
 - `wallets/{wallet}/balances?networks=solana` — wallet holdings
@@ -29,6 +29,9 @@ Endpoints (all `/api/v3/onchain/...` unless noted):
 - `networks/solana/tokens/{mint}/info` — authorities, honeypot, developer holdings
 - `networks/solana/tokens/{mint}/top_holders` — holder concentration
 - `networks/solana/pools/{pool}/liquidity_events` — liquidity removed (PumpSwap)
+- `networks/solana/wallets/{wallet}/trades` — the wallet's swaps (slippage receipt)
+- `networks/solana/pools/{pool}/trades/range` — pool trades just before each swap (the receipt's reference price)
+- `networks/solana/tokens/multi/{mints}` — pair-token liquidity, symbols
 - `search/pools` — symbol search
 - `networks/solana/trending_pools`, `networks/solana/pools`, `networks/solana/dexes/pump-fun/pools`, `pools/megafilter` — accuracy sample and example wallets
 

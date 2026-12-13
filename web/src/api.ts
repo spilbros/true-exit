@@ -117,7 +117,7 @@ export interface Holding {
   likely_spam: boolean;
   spam_reason: string | null;
 }
-export type SourceRole = "market" | "risk" | "balances" | "quote" | "other";
+export type SourceRole = "market" | "risk" | "balances" | "quote" | "trades" | "other";
 /** One upstream response a report was built from (the evidence trail). */
 export interface Source {
   provider: "coingecko" | "jupiter" | "solana_rpc";
@@ -436,6 +436,54 @@ async function getOnce<T>(path: string, signal?: AbortSignal): Promise<T> {
   return r.json() as Promise<T>;
 }
 
+export interface ReceiptLeg {
+  pool: string;
+  dex: string | null;
+  side: "buy" | "sell";
+  token_symbol: string;
+  fill_price: number;
+  ref_price: number | null;
+  price_unit: string;
+  volume_usd: number;
+  cost_usd: number | null;
+  ref_age_s: number | null;
+  two_sided: boolean | null;
+  confidence: Confidence | null;
+}
+
+export interface ReceiptSwap {
+  tx: string;
+  time: string;
+  paid_symbol: string;
+  paid_mint: string;
+  got_symbol: string;
+  got_mint: string;
+  volume_usd: number;
+  cost_usd: number | null;
+  cost_pct: number | null;
+  confidence: Confidence | null;
+  ref_age_s: number | null;
+  legs: ReceiptLeg[];
+}
+
+export interface ReceiptReport {
+  wallet: string;
+  days: number;
+  swaps_found: number;
+  volume_found_usd: number;
+  swaps_checked: number;
+  volume_checked_usd: number;
+  counted_swaps: number;
+  counted_volume_usd: number;
+  overpaid_usd: number;
+  overpaid_pct: number | null;
+  low_swaps: number;
+  low_overpaid_usd: number;
+  unscored_swaps: number;
+  swaps: ReceiptSwap[];
+  meta: ReportMeta;
+}
+
 export const api = {
   accuracy: (signal?: AbortSignal) => get<Accuracy>("/api/accuracy", signal),
   stats: () => get<UsageStats>("/api/stats"),
@@ -445,6 +493,7 @@ export const api = {
   resolve: (address: string) => get<Resolved>(`/api/resolve/${encodeURIComponent(address)}`),
   search: (q: string) => get<SearchResults>(`/api/search?q=${encodeURIComponent(q)}`),
   portfolio: (wallet: string) => get<PortfolioReport>(`/api/portfolio/${encodeURIComponent(wallet)}`),
+  receipt: (wallet: string) => get<ReceiptReport>(`/api/receipt/${encodeURIComponent(wallet)}`),
   check: (mint: string, usd: number, signal?: AbortSignal) =>
     get<TradeCheckReport>(`/api/token/${encodeURIComponent(mint)}/check?usd=${usd}`, signal),
   verify: (mint: string, signal?: AbortSignal) =>
