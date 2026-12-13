@@ -49,7 +49,7 @@ const COPY = {
       </p>
       <p class="mt-4 text-ink-2">
         The buy is a Jupiter swap from SOL that your own wallet (Phantom, Solflare, Backpack) shows and signs; TrueExit never sees a key.
-        It is withheld when the token can trap you: freeze authority, a honeypot flag, or no route back out.
+        It is withheld when the token can trap you: freeze authority, a honeypot flag, or no route back out. Dollar stablecoins (USDC, USDT, PYUSD) are not offered: their issuers hold freeze authority by law, and they are cash, not a position to check.
       </p>`,
   },
   sell: {

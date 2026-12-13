@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 from app.actions import blink
 from app.clients.coingecko import CoinGeckoClient
+from app.core.risk import ISSUER_STABLECOINS
 from app.clients.jupiter import USDC, USDC_DECIMALS, JupiterClient, settle_mint
 from app.clients.solana_rpc import SolanaRPC
 from app.core.exit_model import loss_pct, max_amount_within_loss
@@ -66,6 +67,8 @@ async def build_sell(
 ) -> dict:
     if mint == blink.SOL_MINT:
         raise ActionError("Sell SOL from your wallet directly; this blink sells tokens for USDC.")
+    if mint in ISSUER_STABLECOINS:
+        raise ActionError("This is a dollar stablecoin, already cash: swap it directly in your wallet.")
     if rpc is None:
         raise ActionError("Can't read the wallet's balance right now. Try again in a minute.")
     s = await sell_setup(cg, jup, mint, budget, rpc)

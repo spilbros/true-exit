@@ -10,6 +10,9 @@ Spec: solana-developers/solana-actions, packages/actions-spec (v2).
 
 from __future__ import annotations
 
+import math
+
+from app.core.risk import ISSUER_STABLECOINS
 from app.schemas import TradeCheckReport
 
 ACTION_VERSION = "2.4"
@@ -29,6 +32,7 @@ PRESETS_USD = (100, 500, 1_000)
 SAFE_BUDGET_PCT = 3.0  # "max safe" = largest buy whose round trip stays within this
 MIN_BUY_USD = 10.0
 SOL_MINT = "So11111111111111111111111111111111111111112"
+STABLECOIN_BLOCK = "{symbol} is a dollar stablecoin, already cash: swap it directly in your wallet. This blink is for tokens whose exit can cost you."
 ICON_PATH = "/blink-icon.png"
 DISCLAIMER = "Estimates from live Solana pools and CoinGecko data, checked against a live Jupiter quote. Not financial advice."
 
@@ -44,7 +48,10 @@ def _price(v: float | None) -> str:
         return "no recent price"
     if v >= 1:
         return f"${v:,.2f}"
-    return "$" + f"{v:.4g}"
+    if v <= 0:
+        return "$0"
+    # Four significant figures in plain decimals: $0.000001916, never $1.916e-06.
+    return "$" + f"{v:.{max(4, 3 - math.floor(math.log10(v)))}f}"
 
 
 def actions_json() -> dict:
@@ -75,6 +82,8 @@ def buy_block_reason(report: TradeCheckReport) -> str | None:
     codes = {f.code for f in report.flags if f.severity == "high"}
     if report.token.mint == SOL_MINT:
         return "This blink pays in SOL, so it can't buy SOL itself."
+    if report.token.mint in ISSUER_STABLECOINS:
+        return STABLECOIN_BLOCK.format(symbol=report.token.symbol)
     if "freeze_authority" in codes:
         return "Buy disabled: freeze authority is set, so the owner can freeze your tokens and stop you selling."
     if "honeypot" in codes:

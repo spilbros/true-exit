@@ -61,4 +61,4 @@ What we missed:
 - Methodology and accuracy (formulas, sources, limits, every scored sell): https://trueexit.bucovskij.xyz/methodology — 97% of sells inside our range, median error 0.07% vs Jupiter on a run nothing was tuned on; pre-trade round trips 89% inside; majors and edge cases measured separately.
 - Blink: https://trueexit.bucovskij.xyz/blink/NV2RYH954cTJ3ckFUpvfqaQXU4ARqqDH3562nFSpump
 - Example wallet: https://trueexit.bucovskij.xyz/wallet/46pEMbcvhaDhGfCrffh8aCxgHpFvfbR3QTH8CickEC9q
-- Not financial advice. Read-only; no keys, no trades on anyone's behalf.
+- Not financial advice. TrueExit never holds keys or trades on anyone's behalf; blink buys and sells are signed in the user's own wallet.

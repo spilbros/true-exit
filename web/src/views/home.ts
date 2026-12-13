@@ -48,7 +48,7 @@ export function renderHome(view: HTMLElement): void {
         ([k, v]) => `<div class="grid gap-1 border-b border-rule py-5 sm:grid-cols-[9rem_minmax(0,1fr)] sm:gap-6">
           <dt class="label pt-0.5">${k}</dt><dd class="text-sm text-ink-2">${v}</dd></div>`,
       ).join("")}
-      <p class="pt-5 text-xs text-muted">Read-only. No wallet connection needed, no keys, no trades on your behalf.</p>
+      <p class="pt-5 text-xs text-muted">No wallet connection needed to check. TrueExit never holds your keys; any buy or sell is signed in your own wallet.</p>
     </dl>
     </div>
   </section>

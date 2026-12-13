@@ -229,3 +229,24 @@ def test_exit_leg_compounds_back_to_the_round_trip():
     leg = exit_leg(2.0, 10.0)
     assert (1 - 0.02) * (1 - leg / 100) == pytest.approx(0.90)
     assert exit_leg(0.0, 5.0) == pytest.approx(5.0)
+
+
+USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"  # gitleaks:allow (public Solana mint address)
+
+
+def test_stablecoins_are_not_offered_to_buy_or_sell(monkeypatch, tmp_path):
+    r = report()
+    r.token.mint, r.token.symbol = USDC_MINT, "USDC"
+    assert "stablecoin" in blink.buy_block_reason(r)
+    a = blink.intro_action("https://x", r)
+    assert all(x["type"] != "transaction" for x in a["links"]["actions"])
+    assert "stablecoin" in a["error"]["message"]
+    with client(monkeypatch, tmp_path) as c:
+        s = c.get(f"/api/actions/sell/{USDC_MINT}")
+    assert s.status_code == 422 and "stablecoin" in s.json()["message"]
+
+
+def test_small_prices_print_without_e_notation():
+    assert blink._price(1.916e-06) == "$0.000001916"
+    assert blink._price(0.0123) == "$0.01230"
+    assert blink._price(2.5) == "$2.50"

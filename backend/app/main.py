@@ -15,6 +15,7 @@ from fastapi import FastAPI, HTTPException, Path, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
 from app.actions import blink
+from app.core.risk import ISSUER_STABLECOINS
 
 from app.clients.cache import TTLCache
 from app.clients.coingecko import CoinGeckoClient
@@ -321,6 +322,8 @@ async def blink_sell_intro(request: Request, mint: str, budget: int = Query(3, g
     """Sell blink: max-safe and share-of-position buttons for whoever opens it."""
     if not SOLANA_ADDRESS.match(mint):
         return _action_error(422, "Not a valid Solana token address.")
+    if mint in ISSUER_STABLECOINS:
+        return _action_error(422, "This is a dollar stablecoin, already cash: swap it directly in your wallet. This blink sells tokens whose exit can cost you.")
     try:
         s = await _run(f"sell intro {mint}", sell_setup, mint, float(_budget(budget)))
     except HTTPException as e:

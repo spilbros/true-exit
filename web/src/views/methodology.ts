@@ -73,7 +73,7 @@ export function renderMethodology(view: HTMLElement): () => void {
       <section id="limits" class="mt-16 scroll-mt-8">
         <h2 class="font-display text-2xl font-semibold">Limits</h2>
         <ul class="mt-5 space-y-3 text-ink-2">${LIMITS.map((l) => `<li class="border-l-2 border-rule-2 pl-4">${l}</li>`).join("")}</ul>
-        <p class="mt-8 text-sm text-muted">Estimates, not financial advice. TrueExit never connects to your keys or trades for you.</p>
+        <p class="mt-8 text-sm text-muted">Estimates, not financial advice. TrueExit never holds your keys or trades for you; any buy or sell from a blink is signed in your own wallet.</p>
       </section>
     </div>
   </article>`;
@@ -124,7 +124,8 @@ function renderAccuracy(box: HTMLElement, a: Accuracy): void {
     )}
     <h3 class="mt-10 font-semibold">By the confidence we showed</h3>
     ${table("Confidence", a.by_confidence.map((r) => [r.confidence, r]))}
-    <p class="mt-2 text-sm text-muted">High confidence means the sell goes almost entirely through classic pools we read on-chain, where the formula is exact. Medium misses mostly on the safe side: concentrated pools hold more depth near the price than we can see, so Jupiter pays more than our top end. Low confidence means missing inputs (no recent trades, or a sell larger than the reported liquidity). Its range is ±25% or wider, so it rarely misses, but the point estimate is weak.</p>
+    <p class="mt-2 text-sm text-muted">High confidence means the sell goes almost entirely through classic pools we read on-chain, where the formula is exact. Medium means concentrated pools or a second swap through another token, where we approximate. Low confidence means missing inputs (no recent trades, or a sell larger than the reported liquidity). Its range is ±25% or wider, so it rarely misses, but the point estimate is weak.</p>
+    ${missDirection(a)}
     ${misses(a)}
     ${majors(a)}
     ${roundTrips(a)}
@@ -224,6 +225,26 @@ function table(first: string, rows: [string, AccuracyStats][]): string {
     </tr></thead><tbody>${body}</tbody></table></div>`;
 }
 
+/** Which way the misses went, per confidence level: an over-promise is the costly direction. */
+function missDirection(a: Accuracy): string {
+  const out = a.rows.filter((r) => r.in_range === false && r.jupiter_usd != null);
+  if (!out.length) return "";
+  const over = out.filter((r) => r.model_usd > r.jupiter_usd!);
+  const levels = ["high", "medium", "low"]
+    .map((c) => {
+      const n = out.filter((r) => r.confidence === c);
+      const o = n.filter((r) => r.model_usd > r.jupiter_usd!).length;
+      return n.length ? `${c} ${o} of ${n.length}` : "";
+    })
+    .filter(Boolean)
+    .join(", ");
+  const lead =
+    over.length === out.length
+      ? `Every miss (${out.length} of ${a.rows.filter((r) => r.in_range != null).length} sells) promised more than Jupiter paid.`
+      : `${over.length} of ${out.length} misses promised more than Jupiter paid (${levels}).`;
+  return `<p class="mt-2 text-sm text-muted">${lead} That is the costly direction, so the product never shows our number alone: every estimate is checked against a live Jupiter quote, and when Jupiter pays less than our range, the headline switches to Jupiter's figure and confidence drops.</p>`;
+}
+
 function misses(a: Accuracy): string {
   // One row per token: its worst sell.
   const byToken = new Map<string, AccuracyRow>();
@@ -309,7 +330,7 @@ function roundTrips(a: Accuracy): string {
   const below = misses.filter((r) => r.vs_range === "below");
   const pp = (v: number) => `${v.toFixed(2)} pp`;
   return `
-    <h3 class="mt-10 font-semibold">Round trips: buy, then sell straight back</h3>
+    <h3 class="mt-10 font-semibold">Round trips: buy, then sell into the same pools right after</h3>
     <p class="mt-1 text-sm text-muted">The pre-trade check's number, measured on its own (${date}, ${new Set(rt.rows.map((r) => r.mint)).size} tokens not used for tuning).
       We buy $500 and $5,000 with USDC in the model and sell the tokens back; Jupiter quotes the same buy and then sells the tokens it would have given.
       Gap = our round-trip loss minus Jupiter's, in percentage points.</p>
