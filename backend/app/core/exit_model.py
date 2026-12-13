@@ -249,12 +249,20 @@ def optimal_split(pools: list[Pool], amount: float) -> SplitResult:
             lo = mid
         else:
             hi = mid
-    marginal = math.sqrt(lo * hi)
-
-    raw = [_amount_at_marginal(p, marginal) if p in usable else 0.0 for p in pools]
-    total = sum(raw)
-    scale = amount / total if total > 0 else 0.0  # remove residual bisection error
-    amounts = tuple(a * scale for a in raw)
+    # Fill exactly: what every pool takes at `hi` (routes no more than `amount`), plus the
+    # rest from the pools that take more at `lo`. A book takes a whole price level at
+    # once, so the routed total jumps there; scaling one side's amounts to `amount` would
+    # hand the jump to the wrong pools (or round a lone book down to nothing).
+    at_hi = [_amount_at_marginal(p, hi) if p in usable else 0.0 for p in pools]
+    at_lo = [_amount_at_marginal(p, lo) if p in usable else 0.0 for p in pools]
+    rest = amount - sum(at_hi)
+    room = [max(b - a, 0.0) for a, b in zip(at_hi, at_lo)]
+    total_room = sum(room)
+    if rest > 0 and total_room > 0:
+        amounts = tuple(a + rest * r / total_room for a, r in zip(at_hi, room))
+    else:
+        total = sum(at_hi)
+        amounts = tuple(a * amount / total for a in at_hi) if total > 0 else tuple(0.0 for _ in pools)
     output = sum(pool_output_usd(p, a) for p, a in zip(pools, amounts))
     return SplitResult(amounts, output)
 

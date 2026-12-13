@@ -449,7 +449,7 @@ MIN_REFERENCE_POOL_USD = 200.0  # a pool that can pay a seller less than this se
 MIN_REFERENCE_SHARE = 0.25  # share of all sellable liquidity the on-chain pools must hold
 
 
-def onchain_price_usd(pools: list[BuiltPool]) -> float | None:
+def onchain_price_usd(pools: list[BuiltPool], unvetted: bool = False) -> float | None:
     """Spot price across pools read on-chain, weighted by what each can pay a seller,
     or None if there are none."""
     # Weight = the quote side the pool really holds (x 2), not its total value: a
@@ -459,10 +459,10 @@ def onchain_price_usd(pools: list[BuiltPool]) -> float | None:
     # Pools paired with another token carry that token's price too: vetted ones (PUMP,
     # JitoSOL...) set the reference only when no pool trades straight against
     # SOL/USDC/USDT (RBLX, 13 Dec 2026: a $14K two-hop pool 4.6% above moved it +0.65%).
-    # An unvetted pair token's price is CoinGecko's snapshot, never fresh: such pools
-    # don't set it at all (SC, 13 Dec 2026: the only pool read on-chain, +3.9%).
+    # An unvetted pair token's price is CoinGecko's snapshot, never fresh: such pools only
+    # count when asked (`unvetted`, see services/liquidity).
     sellable = lambda b: 2 * min(b.pool.quote_reserve, b.pool.quote_cap) * b.pool.quote_price_usd
-    onchain = [b for b in pools if b.onchain and b.spot_price_usd > 0 and b.via in EXIT_MINTS
+    onchain = [b for b in pools if b.onchain and b.spot_price_usd > 0 and (unvetted or b.via in EXIT_MINTS)
                and sellable(b) >= MIN_REFERENCE_POOL_USD]
     onchain = [b for b in onchain if not b.two_hop] or onchain
     # A few dollars read on-chain don't outvote the rest: when the pools we read hold under

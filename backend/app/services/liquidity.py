@@ -47,6 +47,9 @@ def with_transfer_fee(pools: list[BuiltPool], fee: TransferFee | None) -> list[B
     ]
 
 
+UNVETTED_PRICE_GAP = 0.10
+
+
 async def load_token_liquidity(
     cg: CoinGeckoClient, mint: str, market_price_usd: float | None, rpc: SolanaRPC | None = None
 ) -> TokenLiquidity:
@@ -68,6 +71,12 @@ async def load_token_liquidity(
     if rpc:
         built = with_onchain_reserves(built, await rpc.pool_reserves([b.pool.address for b in built]), mint)
     live_price = onchain_price_usd(built)
+    if live_price is None and (paired := onchain_price_usd(built, unvetted=True)):
+        # Only pools paired with an unvetted token were read: their price carries that
+        # token's CoinGecko snapshot (SC, 13 Dec 2026: +3.9% off), so CoinGecko's own price
+        # wins unless it is more than 10% away, when it is the stale one (ASTRA: -17%).
+        if not market_price_usd or abs(paired / market_price_usd - 1) > UNVETTED_PRICE_GAP:
+            live_price = paired
     # Live constant-product pools are where the price is actually made; CoinGecko's
     # price can trail them by a few percent, which the exit would inherit.
     built = reconcile_prices(built, live_price or market_price_usd)

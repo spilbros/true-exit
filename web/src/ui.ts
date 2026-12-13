@@ -58,6 +58,7 @@ export function rangeChip(v: RangePosition | null | undefined): string {
 export function gapText(diffPct: number | null | undefined): string {
   if (diffPct == null) return "";
   if (Math.abs(diffPct) < 0.005) return "matches Jupiter";
+  if (Math.abs(diffPct) > 1000) return `our model ${diffPct > 0 ? "over +1000%" : "under −1000%"}`;
   return `our model ${signedPct(diffPct, Math.abs(diffPct) < 10 ? 2 : 1)}`;
 }
 

@@ -25,6 +25,8 @@ import {
 
 const QUOTE_DEBOUNCE_MS = 400;
 
+const CUSTODY_PAPER_USD = 100_000_000; // no trader's wallet; an exchange or custodian
+
 export function renderWallet(view: HTMLElement, wallet: string): Cleanup {
   const charts = new Map<string, SizeChart>();
   const aborts = new Set<AbortController>();
@@ -172,6 +174,7 @@ function reportView(r: PortfolioReport): string {
       <p class="num text-figure font-medium text-ink" data-figure>${usd(r.receive_usd)}</p>
       <h1 class="max-w-md pb-2 text-2xl font-medium sm:text-3xl">is what you'd actually get for <span class="num">${usd(r.paper_usd)}</span> on paper.</h1>
     </div>
+    ${r.paper_usd > CUSTODY_PAPER_USD ? `<p class="panel mt-5 max-w-2xl border-l-2 border-l-loss p-4 text-sm text-ink-2">This looks like an exchange or custody wallet. Its funds leave through the exchange, not through on-chain pools, so the figure above is a stress test (everything sold into Solana pools at once), not a real exit.</p>` : ""}
     <dl class="mt-10 grid border-b border-rule sm:grid-cols-2 sm:gap-x-8 lg:grid-cols-4">
       <div class="border-t border-rule py-4">
         <dt class="label">You'd lose selling everything</dt>

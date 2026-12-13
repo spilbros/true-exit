@@ -63,3 +63,14 @@ def test_book_reprices_scales_and_buys():
     assert abs(pool_output_usd(b, 2.02 * 10) - 10 * 2.0) < 1e-9  # $20.20 buys 10 tokens worth $20
     no_asks = book_pool("q", "meteora", [(1.0, 10)], [], 1.0, 1.0, 0.0, 10)
     assert buy_side(no_asks, 1.0).token_reserve == 0
+
+
+def test_split_fills_a_sell_that_ends_inside_one_book_level():
+    # One deep level: any sell smaller than it fills there entirely (USELESS $20, 13 Dec 2026).
+    p = book_pool("p", "meteora", [(1.0, 1_000_000)], [], 1.0, 1.0, 0.0, 2_000_000)
+    s = optimal_split([p], 20)
+    assert abs(s.amounts[0] - 20) < 1e-9 and abs(s.output_usd - 20) < 1e-9
+    # Next to a constant-product pool priced just below the level, the book takes the sell.
+    cp = Pool("cp", "raydium", 1_000_000, 990_000, 1.0, 0.0)
+    s = optimal_split([p, cp], 20)
+    assert s.amounts[0] > 19.99 and abs(s.output_usd - 20) < 1e-6
