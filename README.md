@@ -4,7 +4,7 @@
 
 Small Solana tokens trade in thin pools. Your wallet shows what your tokens are worth on paper, but selling a real position pushes the price down on the way out. TrueExit reads every pool a token trades in and shows what you would actually receive, before you sell and before you buy. Every estimate is checked against a live Jupiter quote, and our accuracy is published.
 
-**Live: https://trueexit.bucovskij.xyz** · [Methodology & accuracy](https://trueexit.bucovskij.xyz/methodology) · [Blink](https://trueexit.bucovskij.xyz/blink/NV2RYH954cTJ3ckFUpvfqaQXU4ARqqDH3562nFSpump)
+**Live: https://trueexit.bucovskij.xyz** · [Demo video (2:33)](https://youtu.be/t6fnhmEAlfA) · [Methodology & accuracy](https://trueexit.bucovskij.xyz/methodology) · [Blink](https://trueexit.bucovskij.xyz/blink/NV2RYH954cTJ3ckFUpvfqaQXU4ARqqDH3562nFSpump)
 
 Built for the [CoinGecko x Superteam hackathon](https://superteam.fun/earn/listing/long-tail-trading-and-financial-markets-with-coingecko-data), Long Tail: Trading & Financial Markets track.
 
