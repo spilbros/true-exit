@@ -129,7 +129,11 @@ def transfer_fee_flags(bps: int | None, adjustable: bool, report: RiskReport) ->
     ))
 
 
-def holder_flags(holders: list[dict] | None, wallet: str | None, report: RiskReport) -> None:
+NO_CONCENTRATION_CHECK = frozenset({*ISSUER_STABLECOINS, "So11111111111111111111111111111111111111112"})
+
+
+def holder_flags(holders: list[dict] | None, wallet: str | None, report: RiskReport,
+                 concentration: bool = True) -> None:
     """Concentration among the largest unlabeled holders.
 
     Labeled addresses (liquidity pools, exchanges) are excluded: an LP account
@@ -149,7 +153,7 @@ def holder_flags(holders: list[dict] | None, wallet: str | None, report: RiskRep
     share = sum(_float(h["percentage"]) or 0.0 for h in top)
     severity: Severity | None = (
         "high" if share >= CONCENTRATION_HIGH_PCT else "medium" if share >= CONCENTRATION_MEDIUM_PCT else None
-    )
+    ) if concentration else None
     report._record("holder_concentration", RiskFlag(
         "holder_concentration", severity, "Few wallets hold most of the supply",
         f"The {len(top)} largest holders (excluding pools and exchanges) own {share:.1f}% of supply. "
@@ -245,7 +249,9 @@ def assess(
 ) -> RiskReport:
     report = RiskReport()
     authority_flags(info, report, mint)
-    holder_flags(holders, wallet, report)
+    # SOL and issuer stablecoins sit in exchange, bridge and protocol wallets by the
+    # billion; their top holders say nothing about a dump risk. The own-share note stays.
+    holder_flags(holders, wallet, report, concentration=mint not in NO_CONCENTRATION_CHECK)
     liquidity_flags(exit_liquidity_usd, has_market_price, report)
     liquidity_removal_flags(events_by_pool, tracked_liquidity_usd, now, report)
     transfer_fee_flags(transfer_fee_bps, transfer_fee_adjustable, report)
