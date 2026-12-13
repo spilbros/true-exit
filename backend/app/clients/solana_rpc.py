@@ -25,6 +25,7 @@ from dataclasses import dataclass
 import httpx
 
 from app.clients.cache import TTLCache
+from app.clients.sources import ADDRESS, SourceLog
 
 PUBLIC_RPC = "https://api.mainnet-beta.solana.com"
 TTL_MINT = 6 * 3600  # fee config rarely changes; a scheduled change is announced epochs ahead
@@ -43,6 +44,13 @@ DLMM_FEE_PRECISION = 1_000_000_000
 DLMM_MAX_FEE = 0.10
 Q64 = 2.0 ** 64
 _B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+
+def _accounts(params: list) -> list[str]:
+    """The public accounts a JSON-RPC call reads (first param: one address or a list)."""
+    first = params[0] if params else None
+    items = first if isinstance(first, list) else [first]
+    return [x for x in items if isinstance(x, str) and ADDRESS.match(x)]
 
 
 def b58decode(s: str) -> bytes:
@@ -428,6 +436,7 @@ class SolanaRPC:
         self._sem = asyncio.Semaphore(concurrency)
         self._cache = cache
         self.calls = 0
+        self.log = SourceLog()  # evidence trail; the RPC URL itself is never recorded
 
     async def __aenter__(self) -> SolanaRPC:
         return self
@@ -445,6 +454,7 @@ class SolanaRPC:
                 await asyncio.sleep(float(r.headers.get("retry-after") or 0) or 0.4 * 2 ** attempt)
                 continue
             r.raise_for_status()
+            self.log.rpc(method, _accounts(params), fetched_at=time.time(), cached=False)
             return r.json().get("result")
         return None
 
@@ -457,9 +467,10 @@ class SolanaRPC:
 
     async def _cached(self, key: str, ttl: float, fetch):
         if self._cache is not None:
-            hit = self._cache.get(key)
+            hit = self._cache.get_entry(key)
             if hit is not None:
-                return hit
+                self.log.rpc_cached(key, fetched_at=hit[1] - ttl)
+                return hit[0]
         value = await fetch()
         if self._cache is not None and value is not None:
             self._cache.set(key, value, ttl)

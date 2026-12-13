@@ -72,6 +72,8 @@ CoinGecko's onchain (GeckoTerminal) data is the input to the exit model: without
 
 CoinGecko is credited on every page that shows its data.
 
+**Every number is checkable.** Each report carries its evidence trail in `meta.sources`: one entry per upstream response (CoinGecko, Solana RPC, Jupiter) with the endpoint, the request URL, when it was answered (for a cached answer, when it was first fetched) and a public page with the same data: GeckoTerminal for CoinGecko, Solscan for on-chain accounts, the Jupiter quote URL as-is. The token and wallet pages show it under each headline figure ("Sources"). Credentials never appear: the CoinGecko key is a header, and the RPC URL (which can hold a key) is not recorded ([`backend/app/clients/sources.py`](backend/app/clients/sources.py), tested in `tests/test_sources.py`).
+
 ## How Solana is used
 
 - **Onchain liquidity.** Every estimate is a constant-product calculation over the live reserves of Solana DEX pools (Raydium, PumpSwap, Orca, Meteora and others), split across pools the way a router would.

@@ -10,6 +10,7 @@ import {
   flagList,
   jupiterLine,
   jupiterSwapUrl,
+  sourcesLine,
   metaLine,
   poolTable,
   rangeText,
@@ -80,7 +81,7 @@ export function renderWallet(view: HTMLElement, wallet: string): Cleanup {
         return;
       }
       const h = report.holdings.find((x) => x.mint === mint)!;
-      panel.innerHTML = detail(h);
+      panel.innerHTML = detail(h, report);
       if (h.exit) mountExit(panel, h);
     }
   }
@@ -175,6 +176,7 @@ function reportView(r: PortfolioReport): string {
       <p class="num text-figure font-medium text-ink" data-figure>${usd(r.receive_usd)}</p>
       <h1 class="max-w-md pb-2 text-2xl font-medium sm:text-3xl">is what you'd actually get for <span class="num">${usd(r.paper_usd)}</span> on paper.</h1>
     </div>
+    ${sourcesLine(r.meta.sources, ["balances", "market", "quote"])}
     ${r.paper_usd > CUSTODY_PAPER_USD ? `<p class="panel mt-5 max-w-2xl border-l-2 border-l-loss p-4 text-sm text-ink-2">This looks like an exchange or custody wallet. Its funds leave through the exchange, not through on-chain pools, so the figure above is a stress test (everything sold into Solana pools at once), not a real exit.</p>` : ""}
     <dl class="mt-10 grid border-b border-rule sm:grid-cols-2 sm:gap-x-8 lg:grid-cols-4">
       <div class="border-t border-rule py-4">
@@ -292,7 +294,7 @@ function row(h: Holding): string {
   </div>`;
 }
 
-function detail(h: Holding): string {
+function detail(h: Holding, r: PortfolioReport): string {
   const links = `<p class="text-xs text-muted"><a class="link num" href="${esc(h.solscan_url)}" target="_blank" rel="noopener">${esc(short(h.mint))}</a> · ${tokens(h.balance)} ${esc(h.symbol)} · price ${price(h.price_usd)} ${h.status === "analysed" ? priceSource(h.price_source) : ""}</p>`;
   const spamNote = h.likely_spam
     ? `<p class="text-sm text-ink-2">Left out of the wallet totals as likely spam: ${esc(h.spam_reason ?? "")}</p>`
@@ -345,6 +347,7 @@ function detail(h: Holding): string {
         <p class="mt-1 text-sm">Jupiter: ${jupiterLine(h.jupiter)}</p>
       </div>
       <div><h3 class="label mb-3">Risk flags</h3>${flagList(h.flags)}</div>
+      ${sourcesLine(r.meta.sources, ["market", "risk", "quote"], [h.mint, ...e.pools.map((p) => p.address)], "")}
       <details class="group">
         <summary class="label cursor-pointer select-none hover:text-ink">Checks run (${Object.keys(h.checks).length})</summary>
         <div class="mt-2">${checkGrid(h.checks)}</div>

@@ -2,7 +2,7 @@ import { ApiError, api, type PoolView, type TradeCheckReport, type Verification 
 import { SizeChart, interpolate } from "../chart";
 import { cents, esc, lossText, parseAmount, pct, price, sev, short, signedPct, validAmount, tokens, usd } from "../format";
 import type { Cleanup } from "../main";
-import { checkGrid, confidenceChip, errorBox, retryable, flagList, gapText, jupiterSwapUrl, metaLine, poolTable, priceSource, rangeChip, rangeText, safePref, skeleton, type SafeBudget, budgetToggle, exitFeePct, feeDominated, limitValue, STABLECOINS, USDC } from "../ui";
+import { checkGrid, confidenceChip, errorBox, retryable, flagList, gapText, jupiterSwapUrl, metaLine, sourcesLine, poolTable, priceSource, rangeChip, rangeText, safePref, skeleton, type SafeBudget, budgetToggle, exitFeePct, feeDominated, limitValue, STABLECOINS, USDC } from "../ui";
 
 const PRESETS = [500, 5_000, 25_000, 50_000];
 const DEFAULT_USD = 5_000;
@@ -255,6 +255,7 @@ function result(r: TradeCheckReport): string {
     <p class="mt-4 max-w-2xl text-sm text-muted">At today's liquidity, before the price moves at all. Buying ${usd(c.usd)} gets you
       <span class="num text-ink-2">${tokens(c.tokens)} ${esc(r.token.symbol)}</span>; selling them into the same pools returns
       <span class="num text-ink-2">${usd(c.sell_back_usd)}</span> (${rangeText(c.sell_back_low_usd, c.sell_back_high_usd, c.sell_back_usd)}). ${confidenceChip(c.confidence, c.confidence_reasons)}</p>
+    ${sourcesLine(r.meta.sources, ["market", "quote"])}
     ${oversize(r)}
 
     <dl class="mt-8 grid border-y border-rule sm:grid-cols-3">
@@ -300,6 +301,7 @@ function result(r: TradeCheckReport): string {
 
   <section class="mt-14 grid gap-10 lg:grid-cols-2">
     <div class="min-w-0"><h2 class="label mb-3">Risk flags</h2>${flagList(r.flags)}
+      ${sourcesLine(r.meta.sources, ["risk"], undefined, "mt-4")}
       <details class="mt-6"><summary class="label cursor-pointer select-none hover:text-ink">Checks run (${Object.keys(r.checks).length})</summary><div class="mt-2">${checkGrid(r.checks)}</div></details>
     </div>
     <div class="min-w-0"><h2 class="label mb-3">Pools your exit would use</h2>${poolTable(r.pools, "Takes")}</div>

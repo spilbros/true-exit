@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import asyncio
 import html
+import time
 from typing import Any
 
 import httpx
 
 from app.clients.cache import TTLCache, cache_key
+from app.clients.sources import SourceLog
 
 BASE_URL = "https://pro-api.coingecko.com/api/v3/onchain"
 SIMPLE_TOKEN_PRICE_URL = "https://pro-api.coingecko.com/api/v3/simple/token_price/solana"  # absolute: not onchain
@@ -68,6 +70,7 @@ class CoinGeckoClient:
         self._cache = cache
         self.calls = 0
         self.cache_hits = 0
+        self.log = SourceLog()  # evidence trail: every response this client used
 
     async def __aenter__(self) -> CoinGeckoClient:
         return self
@@ -81,11 +84,13 @@ class CoinGeckoClient:
     async def _get(self, path: str, params: dict[str, Any] | None = None, *, ttl: float = TTL_MARKET) -> dict:
         key = cache_key(path, params)
         if self._cache is not None:
-            hit = self._cache.get(key)
+            hit = self._cache.get_entry(key)
             if hit is not None:
                 self.cache_hits += 1
-                return hit
+                self.log.coingecko(BASE_URL, path, params, fetched_at=hit[1] - ttl, cached=True)
+                return hit[0]
         data = await self._fetch(path, params)
+        self.log.coingecko(BASE_URL, path, params, fetched_at=time.time(), cached=False)
         if self._cache is not None:
             self._cache.set(key, data, ttl)
         return data

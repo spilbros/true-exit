@@ -1,4 +1,4 @@
-import type { CheckStatus, Confidence, Flag, JupiterCheck, PoolView, RangePosition } from "./api";
+import type { CheckStatus, Confidence, Flag, JupiterCheck, PoolView, RangePosition, Source, SourceRole } from "./api";
 import { ApiError } from "./api";
 import { esc, pct, signedPct, usd } from "./format";
 
@@ -175,6 +175,56 @@ export function retryable(e: unknown): boolean {
 export function metaLine(m: { coingecko_calls: number; coingecko_cache_hits: number; jupiter_calls: number; duration_ms: number }): string {
   const total = m.coingecko_calls + m.coingecko_cache_hits;
   return `Built from ${total} CoinGecko API responses (pools, balances, holders, token info; ${m.coingecko_cache_hits} from our 60-second cache) and ${m.jupiter_calls} Jupiter quotes · ${(m.duration_ms / 1000).toFixed(1)} s`;
+}
+
+const PROVIDER: Record<Source["provider"], string> = { coingecko: "CoinGecko", solana_rpc: "Solana on-chain", jupiter: "Jupiter" };
+const PROVIDER_ORDER = ["coingecko", "solana_rpc", "jupiter"] as const;
+const hms = (iso: string | null) => (iso ? iso.slice(11, 19) : "time unknown");
+
+function timeSpan(isos: string[]): string {
+  if (!isos.length) return "";
+  const xs = [...isos].sort();
+  const a = hms(xs[0]), b = hms(xs[xs.length - 1]);
+  return a === b ? a : `${a}–${b}`;
+}
+
+function checkLink(s: Source): string {
+  if (!s.check_url) return "";
+  const where = s.provider === "jupiter" ? "open this quote" : s.check_url.includes("solscan.io") ? "Solscan" : "GeckoTerminal";
+  return `<a class="link" href="${esc(s.check_url)}" target="_blank" rel="noopener">${where} ↗</a>`;
+}
+
+/** Evidence trail under a figure: the upstream calls it was built from, when each was
+ *  answered, and a public page to check it by hand. `roles` picks the calls that feed the
+ *  figure; `about` keeps only calls that mention one of these addresses. */
+export function sourcesLine(sources: Source[] | undefined, roles: SourceRole[], about?: string[], cls = "mt-3"): string {
+  let xs = (sources ?? []).filter((s) => roles.includes(s.role));
+  if (about?.length) {
+    const want = new Set(about);
+    xs = xs.filter((s) => s.addresses.some((a) => want.has(a)));
+  }
+  if (!xs.length) return "";
+  const counts = PROVIDER_ORDER.map((p) => [p, xs.filter((s) => s.provider === p).length] as const).filter(([, n]) => n);
+  const live = xs.filter((s) => !s.cached && s.fetched_at).map((s) => s.fetched_at!);
+  const cached = xs.length - xs.filter((s) => !s.cached).length;
+  const when = [live.length ? `fetched ${timeSpan(live)} UTC` : "", cached ? `${cached} from cache` : ""].filter(Boolean).join(", ");
+  const items = xs
+    .map(
+      (s) => `<li class="flex flex-wrap gap-x-2 gap-y-0.5 border-b border-rule py-1.5 last:border-0">
+        <span class="text-muted">${PROVIDER[s.provider]}</span>
+        <span class="text-ink-2">${esc(s.label)}</span>
+        <span class="num break-all" title="${esc(s.url ?? "Read through our RPC provider; its URL holds a key, so it isn't shown")}">${esc(s.endpoint)}</span>
+        ${s.count > 1 && s.provider !== "jupiter" ? `<span>${s.count} addresses</span>` : ""}
+        <span class="num">${s.cached ? `cached, first fetched ${hms(s.fetched_at)}` : hms(s.fetched_at)} UTC</span>
+        ${checkLink(s)}
+      </li>`,
+    )
+    .join("");
+  return `<details class="${cls} max-w-3xl text-xs text-faint">
+    <summary class="cursor-pointer select-none hover:text-ink-2">Sources: ${counts.map(([p, n]) => `${PROVIDER[p]} (${n})`).join(" · ")}${when ? ` · ${when}` : ""}</summary>
+    <ul class="mt-2">${items}</ul>
+    <p class="mt-2">CoinGecko requests need an API key, so each links to the GeckoTerminal page with the same on-chain data. On-chain reads go through our RPC provider (its URL holds a key and isn't shown); the accounts are public on Solscan. Jupiter quotes open as-is. Cached answers are at most 60 seconds old for prices and pools, longer for holder and security data.</p>
+  </details>`;
 }
 
 /** Where a price came from, as a short suffix with the detail in a tooltip. */

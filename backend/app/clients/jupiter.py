@@ -7,8 +7,11 @@ right now for selling a token into USDC across all Solana DEXes.
 from __future__ import annotations
 
 import asyncio
+import time
 
 import httpx
+
+from app.clients.sources import SourceLog
 
 QUOTE_URL = "https://lite-api.jup.ag/swap/v1/quote"
 SWAP_URL = "https://lite-api.jup.ag/swap/v1/swap"
@@ -28,6 +31,7 @@ class JupiterClient:
         self._http = httpx.AsyncClient(timeout=timeout)
         self._sem = asyncio.Semaphore(concurrency)
         self.calls = 0
+        self.log = SourceLog()  # evidence trail: every quote this client took
 
     async def __aenter__(self) -> JupiterClient:
         return self
@@ -43,14 +47,12 @@ class JupiterClient:
             return None, "ZERO_AMOUNT"
         async with self._sem:
             self.calls += 1
+            params = {"inputMint": input_mint, "outputMint": output_mint, "amount": raw, "slippageBps": slippage_bps}
             try:
-                r = await self._http.get(
-                    QUOTE_URL,
-                    params={"inputMint": input_mint, "outputMint": output_mint, "amount": raw,
-                            "slippageBps": slippage_bps},
-                )
+                r = await self._http.get(QUOTE_URL, params=params)
             except httpx.HTTPError:
                 return None, "UNREACHABLE"
+        self.log.jupiter(QUOTE_URL, params, fetched_at=time.time())
         try:
             body = r.json()
         except ValueError:

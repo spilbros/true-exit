@@ -482,6 +482,7 @@ function sourcesSection(): string {
   <section id="sources" class="mt-16 scroll-mt-8">
     <h2 class="font-display text-2xl font-semibold">Data sources</h2>
     <p class="mt-3 text-ink-2">Market and pool data come from the <a class="link" href="https://www.coingecko.com/en/api" target="_blank" rel="noopener">CoinGecko API</a> (onchain endpoints), cached for about a minute. Nothing is estimated where data is missing: the product says <em>insufficient data</em> instead.</p>
+    <p class="mt-3 text-ink-2"><strong class="font-medium text-ink">Every number is checkable.</strong> Each report lists the calls it was built from under its headline figures (<em>Sources</em>): provider, endpoint, when the answer arrived (for a cached answer, when it was first fetched) and a public page with the same data: GeckoTerminal for CoinGecko data, Solscan for on-chain accounts, and the Jupiter quote URL itself, which opens as-is. The same list is in every API response as <code class="num">meta.sources</code>. API keys never appear in it: CoinGecko's travels in a header, and our RPC provider's URL is left out.</p>
     <div class="mt-5 overflow-x-auto"><table class="w-full min-w-[36rem] text-sm">
       <thead><tr class="border-b border-rule-2 text-left">
         <th scope="col" class="label py-2 pr-4 font-normal">Source</th>

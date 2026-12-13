@@ -127,6 +127,21 @@ class Holding(BaseModel):
     spam_reason: str | None = None
 
 
+class Source(BaseModel):
+    """One upstream response a report was built from (see clients/sources.py)."""
+
+    provider: Literal["coingecko", "jupiter", "solana_rpc"]
+    endpoint: str  # template, e.g. "GET /api/v3/onchain/networks/solana/tokens/{address}/pools"
+    label: str  # what it gives us, in plain words
+    role: Literal["market", "risk", "balances", "quote", "other"]  # which numbers it feeds
+    url: str | None  # the request, without credentials; None for RPC (the RPC URL can hold a key)
+    check_url: str | None  # a public page with the same data, no key needed
+    fetched_at: str | None  # when the provider answered (for a cached answer: when first fetched)
+    cached: bool
+    addresses: list[str]  # token / pool / wallet addresses involved (RPC: the first few accounts)
+    count: int  # how many addresses in total
+
+
 class ReportMeta(BaseModel):
     generated_at: str
     duration_ms: int
@@ -134,6 +149,7 @@ class ReportMeta(BaseModel):
     coingecko_cache_hits: int
     jupiter_calls: int
     data_source: str = "CoinGecko API (onchain / GeckoTerminal data); quotes by Jupiter"
+    sources: list[Source] = []  # evidence trail, filled for every report
 
 
 class PortfolioReport(BaseModel):

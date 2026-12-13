@@ -96,6 +96,20 @@ export interface Holding {
   likely_spam: boolean;
   spam_reason: string | null;
 }
+export type SourceRole = "market" | "risk" | "balances" | "quote" | "other";
+/** One upstream response a report was built from (the evidence trail). */
+export interface Source {
+  provider: "coingecko" | "jupiter" | "solana_rpc";
+  endpoint: string;
+  label: string;
+  role: SourceRole;
+  url: string | null;
+  check_url: string | null;
+  fetched_at: string | null;
+  cached: boolean;
+  addresses: string[];
+  count: number;
+}
 export interface ReportMeta {
   generated_at: string;
   duration_ms: number;
@@ -103,6 +117,7 @@ export interface ReportMeta {
   coingecko_cache_hits: number;
   jupiter_calls: number;
   data_source: string;
+  sources: Source[];
 }
 export interface PortfolioReport {
   wallet: string;

@@ -35,11 +35,16 @@ class TTLCache:
         self._writes = 0
 
     def get(self, key: str, now: float | None = None) -> Any | None:
+        entry = self.get_entry(key, now)
+        return entry[0] if entry else None
+
+    def get_entry(self, key: str, now: float | None = None) -> tuple[Any, float] | None:
+        """(value, expires_at): with the TTL it was stored under, tells when it was fetched."""
         row = self._db.execute(
-            "SELECT value FROM http_cache WHERE key = ? AND expires_at > ?",
+            "SELECT value, expires_at FROM http_cache WHERE key = ? AND expires_at > ?",
             (key, time.time() if now is None else now),
         ).fetchone()
-        return json.loads(row[0]) if row else None
+        return (json.loads(row[0]), row[1]) if row else None
 
     def set(self, key: str, value: Any, ttl: float, now: float | None = None) -> None:
         now = time.time() if now is None else now

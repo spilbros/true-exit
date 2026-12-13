@@ -22,7 +22,9 @@ from app.clients.coingecko import CoinGeckoClient
 from app.clients.jupiter import JupiterClient
 from app.clients.solana_rpc import SolanaRPC
 from app.config import coingecko_api_key, data_dir, examples_refresh_hours, public_base_url, solana_rpc_url
-from app.schemas import Examples, PortfolioReport, Resolved, SearchResults, SellQuote, TradeCheckReport, Verification
+from app.schemas import (
+    Examples, PortfolioReport, ReportMeta, Resolved, SearchResults, SellQuote, Source, TradeCheckReport, Verification,
+)
 from app.services import demo_finder
 from app.services.buy import BuyError, build_buy, confirm
 from app.services.sell import build_sell, sell_setup
@@ -104,6 +106,16 @@ def _transient(e: Exception) -> bool:
     return isinstance(e, httpx.HTTPStatusError) and (e.response.status_code == 429 or e.response.status_code >= 500)
 
 
+def attach_sources(result: object, *clients: object) -> None:
+    """Fill a report's evidence trail from the calls its clients made (CoinGecko, then
+    on-chain reads, then Jupiter quotes)."""
+    meta = getattr(result, "meta", None)
+    if isinstance(meta, ReportMeta):
+        order = {"coingecko": 0, "solana_rpc": 1, "jupiter": 2}
+        items = [Source(**s) for c in clients for s in getattr(getattr(c, "log", None), "items", ())]
+        meta.sources = sorted(items, key=lambda s: order[s.provider])
+
+
 async def _run(label: str, fn, *args):
     """Run a service call with per-request API clients, mapping upstream errors to HTTP.
     A transient upstream failure is retried once (the second pass mostly hits the cache)."""
@@ -113,7 +125,9 @@ async def _run(label: str, fn, *args):
             JupiterClient() as jup,
             SolanaRPC(solana_rpc_url(), cache=state["cache"]) as rpc,
         ):
-            return await fn(cg, jup, *args, rpc=rpc)
+            result = await fn(cg, jup, *args, rpc=rpc)
+            attach_sources(result, cg, jup, rpc)
+            return result
 
     try:
         try:
