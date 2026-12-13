@@ -8,6 +8,20 @@ https://trueexit.bucovskij.xyz
 ## Tweet link
 TODO
 
+Draft (numbers from 13 Dec; refresh from the live page before posting; attach the 20–30 s clip from VIDEO.md). Check the sponsors' exact X handles on the listing page before tagging:
+
+> This Solana wallet shows $34,744.
+> Sell everything today and you'd walk away with $25,096.
+>
+> The price on screen isn't what you get. So I built TrueExit:
+> paste a wallet, see what every position would actually pay out, the most you can sell for under 3%, and what your last 30 days of swaps already cost you over market.
+>
+> Every number is checked against a live Jupiter quote, and the accuracy is public: 98% of quotes inside our range.
+>
+> Built on CoinGecko's onchain API + Solana (live pool accounts, blinks) for the CoinGecko x Superteam hackathon.
+>
+> https://trueexit.bucovskij.xyz
+
 ## Public GitHub repository *
 https://github.com/spilbros/true-exit
 
