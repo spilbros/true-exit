@@ -4,6 +4,8 @@ import { esc, pct, signedPct, usd } from "./format";
 
 export const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const USDT = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
+/** Issuer stablecoins: cash, not a position to size an exit for. */
+export const STABLECOINS = new Set([USDC, USDT, "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo"]);
 
 /** jup.ag swap page for a pair. The user signs the swap themselves; we never execute. */
 export function jupiterSwapUrl(side: "buy" | "sell", mint: string): string {

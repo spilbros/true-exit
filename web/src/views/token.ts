@@ -2,7 +2,7 @@ import { ApiError, api, type PoolView, type TradeCheckReport, type Verification 
 import { SizeChart, interpolate } from "../chart";
 import { cents, esc, lossText, parseAmount, pct, price, sev, short, signedPct, validAmount, tokens, usd } from "../format";
 import type { Cleanup } from "../main";
-import { checkGrid, confidenceChip, errorBox, retryable, flagList, gapText, jupiterSwapUrl, metaLine, poolTable, priceSource, rangeChip, rangeText, safePref, skeleton, type SafeBudget, budgetToggle, exitFeePct, feeDominated, limitValue, USDC } from "../ui";
+import { checkGrid, confidenceChip, errorBox, retryable, flagList, gapText, jupiterSwapUrl, metaLine, poolTable, priceSource, rangeChip, rangeText, safePref, skeleton, type SafeBudget, budgetToggle, exitFeePct, feeDominated, limitValue, STABLECOINS, USDC } from "../ui";
 
 const PRESETS = [500, 5_000, 25_000, 50_000];
 const DEFAULT_USD = 5_000;
@@ -154,6 +154,11 @@ export function renderToken(view: HTMLElement, mint: string): Cleanup {
 /** The headline answer: the largest buy you can get back out of within the loss budget. */
 function renderSafe(box: HTMLElement, r: TradeCheckReport, use: (size: number) => void): void {
   const c = r.check;
+  if (STABLECOINS.has(r.token.mint)) {
+    box.innerHTML = `<section class="mt-10"><p class="label">Max safe size</p>
+      <p class="mt-2 max-w-2xl text-ink-2">${esc(r.token.symbol)} is a dollar stablecoin: cash, not a position you need an exit plan for. Swapping it to another stablecoin or SOL goes through some of Solana's deepest pools; the round trip below shows what that costs at this size.</p></section>`;
+    return;
+  }
   if (!c || !c.max_safe.length) {
     box.innerHTML = "";
     return;
@@ -284,7 +289,7 @@ function result(r: TradeCheckReport): string {
       <div class="mt-4 h-64 sm:h-72"><canvas role="img" aria-label="Round-trip cost by buy size"></canvas></div>
     </div>
     <div class="min-w-0 space-y-8">
-      ${limitTables(c.max_buy, c.max_position, r.pools)}
+      ${STABLECOINS.has(r.token.mint) ? "" : limitTables(c.max_buy, c.max_position, r.pools)}
       ${c.jupiter_adjusted ? `<p class="text-xs text-muted">These limits and the chart come from our pool model only. At your size Jupiter's quote differed from it, so the headline uses Jupiter's figure.</p>` : ""}
     </div>
   </section>
