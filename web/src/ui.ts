@@ -1,6 +1,6 @@
 import type { CheckStatus, Confidence, Flag, JupiterCheck, PoolView, RangePosition, Source, SourceRole } from "./api";
 import { ApiError } from "./api";
-import { esc, pct, signedPct, usd } from "./format";
+import { esc, pct, short, signedPct, usd } from "./format";
 
 export const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const USDT = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
@@ -210,19 +210,17 @@ export function sourcesLine(sources: Source[] | undefined, roles: SourceRole[], 
   const when = [live.length ? `fetched ${timeSpan(live)} UTC` : "", cached ? `${cached} from cache` : ""].filter(Boolean).join(", ");
   const items = xs
     .map(
-      (s) => `<li class="flex flex-wrap gap-x-2 gap-y-0.5 border-b border-rule py-1.5 last:border-0">
-        <span class="text-muted">${PROVIDER[s.provider]}</span>
-        <span class="text-ink-2">${esc(s.label)}</span>
-        <span class="num break-all" title="${esc(s.url ?? "Read through our RPC provider; its URL holds a key, so it isn't shown")}">${esc(s.endpoint)}</span>
-        ${s.count > 1 && s.provider !== "jupiter" ? `<span>${s.count} addresses</span>` : ""}
-        <span class="num">${s.cached ? `cached, first fetched ${hms(s.fetched_at)}` : hms(s.fetched_at)} UTC</span>
-        ${checkLink(s)}
+      (s) => `<li class="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-0.5 border-b border-rule py-1.5 last:border-0">
+        <span><span class="text-muted">${PROVIDER[s.provider]}</span> · <span class="text-ink-2">${esc(s.label)}</span>${s.count === 1 && s.provider !== "jupiter" ? ` <span class="num">${esc(short(s.addresses[0]))}</span>` : ""}</span>
+        <span class="num whitespace-nowrap text-right">${s.cached ? `cached · ${hms(s.fetched_at)}` : hms(s.fetched_at)}${checkLink(s) ? ` · ${checkLink(s)}` : ""}</span>
+        <span class="num col-span-2 [overflow-wrap:anywhere]" title="${esc(s.url ?? "Read through our RPC provider; its URL holds a key, so it isn't shown")}">${esc(s.endpoint)}${s.count > 1 && s.provider !== "jupiter" ? ` · ${s.count} addresses` : ""}</span>
       </li>`,
     )
     .join("");
   return `<details class="${cls} max-w-3xl text-xs text-faint">
     <summary class="cursor-pointer select-none hover:text-ink-2">Sources: ${counts.map(([p, n]) => `${PROVIDER[p]} (${n})`).join(" · ")}${when ? ` · ${when}` : ""}</summary>
     <ul class="mt-2">${items}</ul>
+    <p class="mt-1">Times are UTC; "cached" shows when that answer was first fetched.</p>
     <p class="mt-2">CoinGecko requests need an API key, so each links to the GeckoTerminal page with the same on-chain data. On-chain reads go through our RPC provider (its URL holds a key and isn't shown); the accounts are public on Solscan. Jupiter quotes open as-is. Cached answers are at most 60 seconds old for prices and pools, longer for holder and security data.</p>
   </details>`;
 }
