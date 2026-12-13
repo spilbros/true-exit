@@ -14,6 +14,7 @@ from app.clients.coingecko import CoinGeckoClient, NotTracked
 from app.clients.jupiter import JupiterClient
 from app.clients.solana_rpc import SolanaRPC
 from app.core import confidence, risk
+from app.core.pools import QUOTE_MINTS
 from app.core.exit_model import loss_pct, optimal_split
 from app.core.position import pool_views
 from app.core.trade import analyse_trade
@@ -132,14 +133,26 @@ def _meta(cg: CoinGeckoClient, jup: JupiterClient, started: float, now: datetime
 
 
 async def resolve(cg: CoinGeckoClient, address: str, rpc: SolanaRPC | None = None, **_: object) -> Resolved:
-    """Is the address a token CoinGecko knows, a program, or (otherwise) a wallet?"""
+    """Is the address a token CoinGecko knows, a pool (resolved to its token), a program,
+    or (otherwise) a wallet?"""
     try:
         t = await token_attrs(cg, address)
     except TokenNotFound:
+        pool = next(iter(await cg.pools_multi([address])), None)
+        if pool is not None:
+            mint = pool_token(pool)
+            return Resolved(address=mint, kind="token", symbol=(await token_attrs(cg, mint)).get("symbol"), pool=address)
         if rpc is not None and await rpc.is_program(address):
             return Resolved(address=address, kind="program")
         return Resolved(address=address, kind="wallet")
     return Resolved(address=address, kind="token", symbol=t.get("symbol"))
+
+
+def pool_token(pool: dict) -> str:
+    """The token a pool trades: the side that isn't SOL/USDC/USDT, else the base token."""
+    rel = pool["relationships"]
+    base, quote = (rel[s]["data"]["id"].removeprefix("solana_") for s in ("base_token", "quote_token"))
+    return quote if base in QUOTE_MINTS and quote not in QUOTE_MINTS else base
 
 
 def exit_leg(entry_loss_pct: float, round_trip_pct: float) -> float:

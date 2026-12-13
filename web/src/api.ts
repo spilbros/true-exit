@@ -190,6 +190,7 @@ export interface SellQuote {
 export interface Resolved {
   address: string;
   kind: "token" | "wallet" | "program";
+  pool?: string | null;
   symbol: string | null;
 }
 
@@ -374,3 +375,15 @@ export const api = {
 };
 
 export const SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+
+/**
+ * The address in a pasted link (Solscan, Birdeye, DexScreener, GeckoTerminal, pump.fun, Jupiter...):
+ * the token being bought on a swap link, else the first standalone 32–44 character base58 run.
+ * Longer runs (transaction signatures) are skipped. Null when the text isn't a link or holds none.
+ */
+export function addressFromLink(text: string): string | null {
+  if (!/[/.]/.test(text) || /\s/.test(text)) return null;
+  const run = /(?<![1-9A-HJ-NP-Za-km-z])[1-9A-HJ-NP-Za-km-z]{32,44}(?![1-9A-HJ-NP-Za-km-z])/g;
+  const buy = text.match(/[?&](?:buy|outputMint|outputCurrency)=([1-9A-HJ-NP-Za-km-z]{32,44})(?![1-9A-HJ-NP-Za-km-z])/);
+  return buy ? buy[1] : (text.match(run)?.[0] ?? null);
+}

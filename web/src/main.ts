@@ -1,5 +1,5 @@
 import "./style.css";
-import { ApiError, SOLANA_ADDRESS, api, type SearchHit } from "./api";
+import { ApiError, SOLANA_ADDRESS, addressFromLink, api, type SearchHit } from "./api";
 import { esc, short, usd } from "./format";
 import { renderBlink } from "./views/blink";
 import { renderHome } from "./views/home";
@@ -49,12 +49,16 @@ function bindSearch(scope: HTMLElement): void {
     });
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
-      const q = input.value.trim();
-      if (!q) return fail("Paste a Solana wallet or token address.");
+      const raw = input.value.trim();
+      if (!raw) return fail("Paste a Solana wallet or token address.");
+      const linked = SOLANA_ADDRESS.test(raw) ? null : addressFromLink(raw);
+      if (!linked && /^(https?:\/\/|www\.)|\.(com|io|xyz|fun|ag)\//i.test(raw))
+        return fail("We couldn't find an address in that link. Paste a Solana address, or a Solscan, Birdeye, DexScreener, GeckoTerminal or pump.fun link.");
+      const q = linked ?? raw;
       if (/^0x[0-9a-fA-F]+$/.test(q)) return fail("That's an Ethereum/EVM address. TrueExit works with Solana addresses only.");
       const isSymbol = !SOLANA_ADDRESS.test(q) && /^\$?[A-Za-z0-9][A-Za-z0-9 ._-]{1,39}$/.test(q);
       if (!SOLANA_ADDRESS.test(q) && !isSymbol)
-        return fail("That isn't a Solana address. It should be 32–44 letters and digits.");
+        return fail("That isn't a Solana address. Paste a wallet or token address (32–44 letters and digits), a Solscan, Birdeye, DexScreener or pump.fun link, or a token symbol.");
       button.setAttribute("aria-busy", "true");
       button.textContent = isSymbol ? "Searching…" : "Checking…";
       try {
@@ -69,7 +73,7 @@ function bindSearch(scope: HTMLElement): void {
         }
         const r = await api.resolve(q);
         if (r.kind === "program") throw new ApiError(422, "This is a Solana program address, not a personal wallet. Paste a wallet or a token mint.");
-        navigate(r.kind === "token" ? `/token/${q}` : `/wallet/${q}`);
+        navigate(r.kind === "token" ? `/token/${r.address}` : `/wallet/${r.address}`);
       } catch (err) {
         fail(err instanceof ApiError ? err.message : "Something went wrong. Try again.");
         button.removeAttribute("aria-busy");

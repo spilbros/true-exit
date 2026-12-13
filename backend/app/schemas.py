@@ -228,9 +228,10 @@ class SellQuote(BaseModel):
 
 
 class Resolved(BaseModel):
-    address: str
+    address: str  # for a pool: the token it trades
     kind: Literal["token", "wallet", "program"]
     symbol: str | None = None
+    pool: str | None = None  # the pool address the user pasted (DexScreener, GeckoTerminal links)
 
 
 class SearchHit(BaseModel):
