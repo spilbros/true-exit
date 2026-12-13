@@ -189,6 +189,19 @@ function header(r: TradeCheckReport): string {
     </p>`;
 }
 
+/** A buy bigger than every pool put together: the percentages above stop meaning much, say so plainly. */
+function oversize(r: TradeCheckReport): string {
+  const c = r.check;
+  const liq = r.token.exit_liquidity_usd;
+  if (!c || !liq || c.usd <= liq) return "";
+  const safe = c.max_safe.find((m) => m.max_loss_pct === 5)?.sell_usd;
+  return `<div class="panel mt-5 max-w-2xl border-l-2 border-l-loss p-4 text-sm text-ink-2" data-oversize>
+      <p><span class="num">${usd(c.usd)}</span> is more than all the liquidity we can see for ${esc(r.token.symbol)}
+      (<span class="num">${usd(liq, { compact: true })}</span> across its pools${safe && safe >= 10 ? `; the most you can buy and sell back within 5% in total is about <span class="num">${usd(safe)}</span>` : ""}).
+      On-chain pools can't absorb a trade this size: it would empty them. Trades like this are split across days or done over the counter (OTC).</p>
+    </div>`;
+}
+
 function result(r: TradeCheckReport): string {
   const c = r.check;
   if (!c) {
@@ -205,6 +218,7 @@ function result(r: TradeCheckReport): string {
     <p class="mt-4 max-w-2xl text-sm text-muted">At today's liquidity, before the price moves at all. Buying ${usd(c.usd)} gets you
       <span class="num text-ink-2">${tokens(c.tokens)} ${esc(r.token.symbol)}</span>; selling them into the same pools returns
       <span class="num text-ink-2">${usd(c.sell_back_usd)}</span> (${rangeText(c.sell_back_low_usd, c.sell_back_high_usd, c.sell_back_usd)}). ${confidenceChip(c.confidence, c.confidence_reasons)}</p>
+    ${oversize(r)}
 
     <dl class="mt-8 grid border-y border-rule sm:grid-cols-3">
       <div class="py-4 sm:border-r sm:border-rule sm:pr-6">
