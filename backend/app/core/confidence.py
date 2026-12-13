@@ -170,16 +170,24 @@ class Reconciled:
 def reconcile_with_jupiter(
     estimate: float, low: float, high: float, confidence: Confidence, quote: float | None
 ) -> Reconciled:
-    """Never show a range that excludes the live Jupiter quote next to it.
+    """Never show a range that excludes the live Jupiter quote next to it, and never a
+    headline above what Jupiter pays.
 
-    When the quote falls outside our range, the range is widened to cover it, the
-    headline becomes the more cautious of the two numbers, and confidence drops (to
-    low beyond JUPITER_GAP_LOW_PCT). The raw model figure stays in JupiterCheck.model_usd,
-    and the accuracy page scores the raw model.
+    When Jupiter pays less than our estimate (by more than a rounding-size gap), the
+    headline is Jupiter's figure, the more cautious one, wherever the quote falls.
+    When the quote falls outside our range, the range is also widened to cover it and
+    confidence drops (to low beyond JUPITER_GAP_LOW_PCT). The raw model figure stays in
+    JupiterCheck.model_usd, and the accuracy page scores the raw model.
     """
-    if quote is None or estimate <= 0 or low <= quote <= high:
+    if quote is None or estimate <= 0:
         return Reconciled(estimate, low, high, confidence, None)
     gap = abs(estimate / quote - 1) * 100 if quote > 0 else math.inf  # same basis as JupiterCheck.diff_pct
+    if low <= quote <= high:
+        if quote < estimate and gap >= JUPITER_GAP_SILENT_PCT:
+            return Reconciled(quote, low, high, confidence,
+                              f"Jupiter's live quote is {gap:.1f}% below our pool model: showing Jupiter's figure, "
+                              "the more cautious one.")
+        return Reconciled(estimate, low, high, confidence, None)
     if gap < JUPITER_GAP_SILENT_PCT:  # a rounding-size miss: cover it, but it's not worth a warning
         return Reconciled(estimate, min(low, quote), max(high, quote), confidence, None)
     if quote > high:  # we were cautious: only a large gap says the model missed something

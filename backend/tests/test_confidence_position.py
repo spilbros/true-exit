@@ -111,8 +111,12 @@ def test_onchain_constant_product_pools_get_the_narrower_price_band():
 
 
 def test_jupiter_outside_our_range_widens_it_and_takes_the_cautious_figure():
-    r = confidence.reconcile_with_jupiter(100.0, 98.0, 101.0, "high", 99.0)
-    assert r.reason is None and (r.estimate, r.low, r.high, r.confidence) == (100.0, 98.0, 101.0, "high")
+    r = confidence.reconcile_with_jupiter(100.0, 98.0, 101.0, "high", 99.0)  # inside, but Jupiter pays less
+    assert (r.estimate, r.low, r.high, r.confidence) == (99.0, 98.0, 101.0, "high") and "below" in r.reason
+    same = confidence.reconcile_with_jupiter(100.0, 98.0, 101.0, "high", 99.95)  # rounding-size: ours stays
+    assert same.reason is None and same.estimate == 100.0
+    up = confidence.reconcile_with_jupiter(100.0, 98.0, 101.0, "high", 100.5)  # Jupiter pays more: ours stays
+    assert up.reason is None and up.estimate == 100.0
     below = confidence.reconcile_with_jupiter(100.0, 98.0, 101.0, "high", 94.0)  # we promised 6% too much
     assert (below.estimate, below.low, below.high, below.confidence) == (94.0, 94.0, 101.0, "low")
     assert "6.4%" in below.reason  # model / Jupiter - 1, the same basis as the chip
