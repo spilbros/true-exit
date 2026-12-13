@@ -10,7 +10,9 @@ from app.clients.coingecko import CoinGeckoClient
 from app.clients.solana_rpc import SolanaRPC, TransferFee
 from app.core.pools import (
     EXIT_MINTS,
+    SOL,
     USDC,
+    USDT,
     BuiltPool,
     build_pools,
     cap_by_via_depth,
@@ -50,6 +52,29 @@ def with_transfer_fee(pools: list[BuiltPool], fee: TransferFee | None) -> list[B
 UNVETTED_PRICE_GAP = 0.10
 
 
+# CoinGecko's pool list for a stablecoin is flooded with fake concentrated pools pairing
+# it with unknown tokens at "billions" of reserves (13 Dec 2026: the first 20 USDC pools,
+# real SOL/USDC only on page 2). For these, the real pools come from their partners' lists.
+STABLE_PARTNERS = {USDC: (SOL, USDT), USDT: (SOL, USDC)}
+
+
+async def pool_listing(cg: CoinGeckoClient, mint: str) -> list[dict]:
+    """The token's pools; for USDC/USDT, its pairs with vetted tokens taken from those
+    tokens' own (clean) pool lists, plus any vetted pairs in its own list."""
+    partners = STABLE_PARTNERS.get(mint)
+    if not partners:
+        return await cg.token_pools(mint)
+    lists = await asyncio.gather(cg.token_pools(mint), *(cg.token_pools(p) for p in partners))
+    seen: set[str] = set()
+    out = []
+    for p in (p for lst in lists for p in lst):
+        addr = p["attributes"]["address"]
+        if addr not in seen and exit_side(p, mint) in EXIT_MINTS:
+            seen.add(addr)
+            out.append(p)
+    return out
+
+
 async def load_token_liquidity(
     cg: CoinGeckoClient, mint: str, market_price_usd: float | None, rpc: SolanaRPC | None = None
 ) -> TokenLiquidity:
@@ -59,7 +84,7 @@ async def load_token_liquidity(
     endpoint), or None if CoinGecko has none. Dead pools are dropped, live ones are
     re-centred on it. With `rpc`, the token's on-chain transfer fee is charged too.
     """
-    listing, fee = await asyncio.gather(cg.token_pools(mint), rpc.transfer_fee(mint) if rpc else _none())
+    listing, fee = await asyncio.gather(pool_listing(cg, mint), rpc.transfer_fee(mint) if rpc else _none())
     volume = sum(
         float((p["attributes"].get("volume_usd") or {}).get("h24") or 0) for p in listing if exit_side(p, mint)
     )
