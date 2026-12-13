@@ -6,7 +6,7 @@ import math
 import re
 from dataclasses import dataclass, replace
 
-from app.core.exit_model import Pool, anchored_pool
+from app.core.exit_model import Pool, anchored_pool, book_pool, reprice, scaled
 
 SOL = "So11111111111111111111111111111111111111112"
 USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
@@ -233,6 +233,9 @@ def with_onchain_reserves(pools: list[BuiltPool], reserves: dict, mint: str) -> 
             out.append(b)  # not the pair we think it is: keep the snapshot
             continue
         if b.pool.concentrated:
+            if r.bins:
+                out.append(_onchain_book(b, r, token_is_base=r.base_mint == mint))
+                continue
             out.append(_onchain_concentrated(b, tok, quote, v_tok, v_quote, r.fee))
             continue
         pool = replace(b.pool, token_reserve=tok, quote_reserve=quote)
@@ -244,6 +247,29 @@ def with_onchain_reserves(pools: list[BuiltPool], reserves: dict, mint: str) -> 
             pool, fee_source = replace(pool, fee=r.fee), "on-chain"
         out.append(replace(b, pool=pool, fee_source=fee_source, onchain=True))
     return out
+
+
+def _onchain_book(b: BuiltPool, r, token_is_base: bool) -> BuiltPool:
+    """A Meteora DLMM pool from its bins: each bin a fixed price (quote per base) holding
+    some base and some quote. A seller of the base token takes the quote of bins at and
+    below the active one; a seller of the quote token takes the base above it.
+    `r.bins`: (bin price in quote per base, base amount, quote amount), active bin first
+    among `r.active_index`."""
+    bins, a = r.bins, r.active_index
+    if token_is_base:
+        bids = [(p, y) for p, _, y in bins[: a + 1]]
+        asks = [(p, x) for p, x, _ in bins[a:]]
+        spot, tok, quote = bins[a][0], r.base, r.quote
+    else:
+        bids = [(1 / p, x) for p, x, _ in bins[a:]]
+        asks = [(1 / p, y) for p, _, y in bins[: a + 1]]
+        spot, tok, quote = 1 / bins[a][0], r.quote, r.base
+    fee = r.fee if r.fee is not None else b.pool.fee
+    pool = book_pool(b.pool.address, b.pool.dex, bids, asks, spot, b.pool.quote_price_usd, fee,
+                     tvl_usd=(tok * spot + quote) * b.pool.quote_price_usd)
+    if pool.quote_reserve <= 0:
+        return replace(b, pool=replace(b.pool, fee=fee), fee_source="on-chain")
+    return replace(b, pool=pool, fee_source="on-chain", onchain=True)
 
 
 def _onchain_concentrated(b: BuiltPool, tok: float, quote: float, v_tok: float, v_quote: float,
@@ -304,10 +330,7 @@ def cap_by_via_depth(pools: list[BuiltPool]) -> list[BuiltPool]:
             continue
         k = min(1.0, outside / 2 / quote_usd) if quote_usd > 0 else 1.0
         if k < 1.0:
-            p = b.pool
-            b = replace(b, pool=replace(p, token_reserve=p.token_reserve * k, quote_reserve=p.quote_reserve * k,
-                                        quote_cap=p.quote_cap * k, token_cap=p.token_cap * k,
-                                        tvl_usd=p.tvl_usd * k))
+            b = replace(b, pool=scaled(b.pool, k))
         out.append(b)
     return out
 
@@ -328,6 +351,8 @@ def onchain_price_usd(pools: list[BuiltPool]) -> float | None:
 def _recentre(pool: Pool, price_usd: float) -> Pool:
     """Same pool depth, spot price moved to `price_usd`."""
     price_in_quote = price_usd / pool.quote_price_usd
+    if pool.bids:
+        return reprice(pool, price_in_quote)
     if pool.concentrated and not pool.active_liquidity:
         value_quote = pool.quote_reserve * 2  # virtual 50/50 pool: keep its total value
         return replace(pool, token_reserve=value_quote / 2 / price_in_quote, quote_reserve=value_quote / 2)

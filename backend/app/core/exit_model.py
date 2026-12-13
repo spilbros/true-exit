@@ -7,13 +7,15 @@ price, which maximises total output for constant-product curves.
 
 For concentrated-liquidity pools (CLMM / DLMM) the constant-product curve built
 from raw balances is only an approximation; callers flag those results with lower
-confidence.
+confidence. A pool whose liquidity is known level by level (Meteora DLMM bins read
+on-chain) carries it as a book: `bids` pay a seller, `asks` fill a buyer, each level
+a fixed price, exactly how the pool fills a swap.
 """
 
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 
 @dataclass(frozen=True)
@@ -31,6 +33,11 @@ class Pool:
     quote_cap: float = math.inf  # most quote the pool can pay a seller
     token_cap: float = math.inf  # most token the pool can pay a buyer
     tvl_usd: float = 0.0  # real value held, when the reserves are virtual
+    # Price levels, when known (DLMM bins): bids (quote per token, quote paid), best
+    # first, fill a seller; asks (quote per token, tokens sold), best first, fill a
+    # buyer. With bids, reserves above only carry the spot price and depth summary.
+    bids: tuple[tuple[float, float], ...] = ()
+    asks: tuple[tuple[float, float], ...] = ()
 
     @property
     def liquidity_usd(self) -> float:
@@ -91,10 +98,51 @@ def anchored_pool(
     )
 
 
+def book_pool(address: str, dex: str, bids: list[tuple[float, float]], asks: list[tuple[float, float]],
+              spot_in_quote: float, quote_price_usd: float, fee: float, tvl_usd: float) -> Pool:
+    """A pool given level by level. Reserves summarise it: all bid quote at the spot price."""
+    bids = sorted(((p, q) for p, q in bids if p > 0 and q > 0), reverse=True)
+    asks = sorted((p, t) for p, t in asks if p > 0 and t > 0)
+    quote = sum(q for _, q in bids)
+    return Pool(address, dex, token_reserve=quote / spot_in_quote if spot_in_quote > 0 else 0.0,
+                quote_reserve=quote, quote_price_usd=quote_price_usd, fee=fee, concentrated=True,
+                quote_cap=quote, token_cap=sum(t for _, t in asks), tvl_usd=tvl_usd,
+                bids=tuple(bids), asks=tuple(asks))
+
+
+def reprice(pool: Pool, price_in_quote: float) -> Pool:
+    """A book pool with every level moved by the same factor, so its spot is `price_in_quote`."""
+    spot = pool.quote_reserve / pool.token_reserve
+    f = price_in_quote / spot
+    return replace(pool, token_reserve=pool.quote_reserve / price_in_quote,
+                   bids=tuple((p * f, q) for p, q in pool.bids), asks=tuple((p * f, t) for p, t in pool.asks))
+
+
+def scaled(pool: Pool, k: float) -> Pool:
+    """Same prices, `k` times the depth."""
+    return replace(pool, token_reserve=pool.token_reserve * k, quote_reserve=pool.quote_reserve * k,
+                   quote_cap=pool.quote_cap * k, token_cap=pool.token_cap * k, tvl_usd=pool.tvl_usd * k,
+                   bids=tuple((p, q * k) for p, q in pool.bids), asks=tuple((p, t * k) for p, t in pool.asks))
+
+
+def _book_output(bids: tuple[tuple[float, float], ...], tokens_in: float) -> float:
+    """Quote paid for `tokens_in` (after fee) walking the bids from the best price down."""
+    out = 0.0
+    for price, quote in bids:
+        need = quote / price
+        if tokens_in <= need:
+            return out + tokens_in * price
+        out += quote
+        tokens_in -= need
+    return out  # past the last level the pool has nothing left to pay
+
+
 def pool_output_usd(pool: Pool, amount: float) -> float:
-    """USD received for selling `amount` tokens into a single constant-product pool."""
+    """USD received for selling `amount` tokens into a single pool."""
     if amount <= 0:
         return 0.0
+    if pool.bids:
+        return _book_output(pool.bids, amount * (1 - pool.fee)) * pool.quote_price_usd
     effective = amount * (1 - pool.fee)
     quote_out = pool.quote_reserve * effective / (pool.token_reserve + effective)
     return min(quote_out, pool.quote_cap) * pool.quote_price_usd
@@ -102,14 +150,20 @@ def pool_output_usd(pool: Pool, amount: float) -> float:
 
 def _marginal_at_zero(pool: Pool) -> float:
     """USD per token for an infinitesimal sell (pool spot price net of fee)."""
+    if pool.bids:
+        return pool.quote_price_usd * (1 - pool.fee) * pool.bids[0][0]
     return pool.quote_price_usd * (1 - pool.fee) * pool.quote_reserve / pool.token_reserve
 
 
 def _amount_at_marginal(pool: Pool, marginal: float) -> float:
     """Token amount sold into `pool` at which its marginal USD price drops to `marginal`.
 
-    From d(out)/dq = P*y*x*(1-f) / (x + q(1-f))^2 = marginal.
+    From d(out)/dq = P*y*x*(1-f) / (x + q(1-f))^2 = marginal. A book fills every
+    level priced at or above it.
     """
+    if pool.bids:
+        g = (1 - pool.fee) * pool.quote_price_usd
+        return sum(q / p for p, q in pool.bids if p * g >= marginal) / (1 - pool.fee)
     x, y, g, p = pool.token_reserve, pool.quote_reserve, 1 - pool.fee, pool.quote_price_usd
     q = (math.sqrt(x * y * g * p / marginal) - x) / g
     if pool.quote_cap < y:  # past the point where the pool runs out of quote, selling more pays nothing
@@ -200,6 +254,8 @@ def buy_side(pool: Pool, token_price_usd: float) -> Pool:
     Assumes the buyer holds whatever quote asset each pool needs (SOL, USDC...),
     as a router does by converting first.
     """
+    if pool.bids and not pool.asks:  # a book with nothing to sell a buyer
+        return Pool(pool.address, pool.dex, 0.0, 0.0, token_price_usd, pool.fee, True)
     return Pool(
         pool.address,
         pool.dex,
@@ -211,4 +267,7 @@ def buy_side(pool: Pool, token_price_usd: float) -> Pool:
         quote_cap=pool.token_cap,
         token_cap=pool.quote_cap * pool.quote_price_usd,
         tvl_usd=pool.tvl_usd,
+        # A buyer takes the asks: USD in at 1 / (price in USD) tokens per dollar.
+        bids=tuple((1 / (p * pool.quote_price_usd), t) for p, t in pool.asks),
+        asks=tuple((1 / (p * pool.quote_price_usd), q * pool.quote_price_usd) for p, q in pool.bids),
     )

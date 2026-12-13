@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
+import math
 import struct
 from dataclasses import dataclass
 
@@ -39,6 +41,82 @@ DLMM_FEE_PRECISION = 1_000_000_000
 DLMM_MAX_FEE = 0.10
 Q64 = 2.0 ** 64
 _B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+
+def b58decode(s: str) -> bytes:
+    n = 0
+    for c in s:
+        n = n * 58 + _B58.index(c)
+    body = n.to_bytes((n.bit_length() + 7) // 8, "big") if n else b""
+    return b"\0" * (len(s) - len(s.lstrip("1"))) + body
+
+
+# ed25519 field and curve constant, for the on-curve test PDAs must fail.
+_P = 2**255 - 19
+_D = (-121665 * pow(121666, _P - 2, _P)) % _P
+
+
+def _on_curve(b: bytes) -> bool:
+    """Whether 32 bytes decode to a point on ed25519 (RFC 8032 5.1.3)."""
+    y = int.from_bytes(b, "little") & ((1 << 255) - 1)
+    if y >= _P:
+        return False
+    u, v = (y * y - 1) % _P, (_D * y * y + 1) % _P
+    x2 = u * pow(v, _P - 2, _P) % _P
+    if x2 == 0:
+        return not (b[31] >> 7)
+    x = pow(x2, (_P + 3) // 8, _P)
+    if (x * x - x2) % _P != 0:
+        x = x * pow(2, (_P - 1) // 4, _P) % _P
+    return (x * x - x2) % _P == 0
+
+
+def find_program_address(seeds: list[bytes], program_id: str) -> str:
+    """Solana PDA: the first bump from 255 down whose hash is off the curve."""
+    prog = b58decode(program_id)
+    for bump in range(255, -1, -1):
+        h = hashlib.sha256(b"".join(seeds) + bytes([bump]) + prog + b"ProgramDerivedAddress").digest()
+        if not _on_curve(h):
+            return b58encode(h)
+    raise ValueError("no PDA")
+
+
+DLMM_BINS_PER_ARRAY = 70
+DLMM_BIN_SIZE = 144  # amount_x u64, amount_y u64, then price, liquidity, fee and limit-order fields
+DLMM_BINS_OFFSET = 56  # BinArray: discriminator, index i64, version, padding, lb_pair
+DLMM_MAX_ARRAYS_EACH_SIDE = 6
+
+
+def dlmm_bin_arrays(lb_pair: str, active_id: int, bin_step: int) -> list[str]:
+    """BinArray accounts around the active bin: enough to cover a ~60% price move each
+    way, at most DLMM_MAX_ARRAYS_EACH_SIDE (70 bins each) per side."""
+    bins_needed = 0.92 / math.log1p(bin_step / 10_000)  # ln(1 / 0.4)
+    k = max(1, min(DLMM_MAX_ARRAYS_EACH_SIDE, math.ceil(bins_needed / DLMM_BINS_PER_ARRAY)))
+    center = active_id // DLMM_BINS_PER_ARRAY  # floor division, as the program does for negative ids
+    pair = b58decode(lb_pair)
+    return [find_program_address([b"bin_array", pair, struct.pack("<q", i)], METEORA_DLMM)
+            for i in range(center - k, center + k + 1)]
+
+
+def parse_dlmm_bins(arrays: list[bytes], active_id: int, bin_step: int, base_decimals: int,
+                    quote_decimals: int) -> tuple[list[list[float]], int]:
+    """Non-empty bins, lowest price first, as [price quote-per-base, base, quote] in token
+    units, and the index of the active bin in that list (kept even when empty)."""
+    found: dict[int, tuple[int, int]] = {}
+    for data in arrays:
+        if len(data) < DLMM_BINS_OFFSET + DLMM_BINS_PER_ARRAY * DLMM_BIN_SIZE:
+            continue
+        index, = struct.unpack_from("<q", data, 8)
+        for i in range(DLMM_BINS_PER_ARRAY):
+            x, y = struct.unpack_from("<QQ", data, DLMM_BINS_OFFSET + i * DLMM_BIN_SIZE)
+            if x or y:
+                found[index * DLMM_BINS_PER_ARRAY + i] = (x, y)
+    found.setdefault(active_id, (0, 0))
+    step = 1 + bin_step / 10_000
+    scale = 10 ** (base_decimals - quote_decimals)
+    ids = sorted(found)
+    bins = [[step ** i * scale, found[i][0] / 10 ** base_decimals, found[i][1] / 10 ** quote_decimals] for i in ids]
+    return bins, ids.index(active_id)
 
 
 def b58encode(b: bytes) -> str:
@@ -66,6 +144,8 @@ class PoolLayout:
     creator_fee_enabled: bool = False
     liquidity: int = 0  # concentrated pools: active liquidity L (raw)
     sqrt_price: float = 0.0  # concentrated pools: sqrt(raw quote per raw base)
+    active_id: int | None = None  # Meteora DLMM: active bin and bin step (basis points)
+    bin_step: int = 0
 
 
 def parse_cpmm_config(data: bytes, creator_fee_enabled: bool) -> float | None:
@@ -100,7 +180,7 @@ def dlmm_fee(data: bytes) -> float:
     over 1e11), both per 1e9, capped at 10% (MeteoraAg/dlmm-sdk lb_pair state, fee math)."""
     base_factor, = struct.unpack_from("<H", data, 8)
     variable_fee_control, = struct.unpack_from("<I", data, 16)
-    power = data[38]
+    power = data[34]  # base_fee_power_factor (StaticParameters at 8, field at +26)
     volatility, = struct.unpack_from("<I", data, 40)
     bin_step, = struct.unpack_from("<H", data, 80)
     base = base_factor * bin_step * 10 * 10 ** power
@@ -157,7 +237,10 @@ def parse_pool_account(owner: str, data: bytes) -> PoolLayout | None:
         return PoolLayout(owner, key(73), key(105), key(137), key(169), fee_config=key(9),
                           liquidity=u128(237), sqrt_price=u128(253) / Q64)
     if owner == METEORA_DLMM and len(data) >= 216:
-        return PoolLayout(owner, key(88), key(120), key(152), key(184), fee=dlmm_fee(data))
+        active_id, = struct.unpack_from("<i", data, 76)
+        bin_step, = struct.unpack_from("<H", data, 80)
+        return PoolLayout(owner, key(88), key(120), key(152), key(184), fee=dlmm_fee(data),
+                          active_id=active_id, bin_step=bin_step)
     return None
 
 
@@ -175,6 +258,10 @@ class Reserves:
     # base/quote above stay the real vault balances, the most the pool can pay out.
     virtual_base: float = 0.0
     virtual_quote: float = 0.0
+    # Meteora DLMM: bins as [price quote-per-base, base, quote], lowest price first, and
+    # which one is active. Empty when not read.
+    bins: tuple = ()
+    active_index: int = 0
 
 
 @dataclass(frozen=True)
@@ -330,8 +417,15 @@ class SolanaRPC:
                     return {}
                 vaults = [v for lay in layouts.values() for v in (lay.base_vault, lay.quote_vault)]
                 configs = sorted({lay.fee_config for lay in layouts.values() if lay.fee_config})
-                # Fee configs ride along: jsonParsed falls back to base64 for program accounts.
-                parsed = await self._multiple(vaults + configs, "jsonParsed")
+                bin_arrays = {a: dlmm_bin_arrays(a, lay.active_id, lay.bin_step)
+                              for a, lay in layouts.items() if lay.active_id is not None and lay.bin_step}
+                arrays = [x for xs in bin_arrays.values() for x in xs]
+                # Fee configs and bin arrays ride along: jsonParsed falls back to base64 for program accounts.
+                parsed = await self._multiple(vaults + configs + arrays, "jsonParsed")
+                array_data: dict[str, bytes] = {}
+                for x, acc in zip(arrays, parsed[len(vaults) + len(configs):]):
+                    if acc and isinstance(acc.get("data"), list):
+                        array_data[x] = base64.b64decode(acc["data"][0])
                 config_data: dict[str, bytes] = {}
                 for c, acc in zip(configs, parsed[len(vaults):]):
                     if acc and isinstance(acc.get("data"), list):
@@ -356,11 +450,16 @@ class SolanaRPC:
                     if lay.liquidity and lay.sqrt_price:
                         v_base = lay.liquidity / lay.sqrt_price / 10 ** b_dec
                         v_quote = lay.liquidity * lay.sqrt_price / 10 ** q_dec
+                    bins, active_index = [], 0
+                    if addr in bin_arrays:
+                        bins, active_index = parse_dlmm_bins(
+                            [array_data[x] for x in bin_arrays[addr] if x in array_data],
+                            lay.active_id, lay.bin_step, b_dec, q_dec)
                     if base > 0 and quote > 0:
                         out[addr] = [lay.base_mint, lay.quote_mint, base, quote, fee, lay.program,
-                                     lay.pump_canonical, v_base, v_quote]
+                                     lay.pump_canonical, v_base, v_quote, bins, active_index]
                 return out
-            raw = await self._cached("rpc:reserves:v4:" + ",".join(sorted(pools)), TTL_RESERVES, fetch)
+            raw = await self._cached("rpc:reserves:v5:" + ",".join(sorted(pools)), TTL_RESERVES, fetch)
             return {a: Reserves(*v) for a, v in (raw or {}).items()}
         except (httpx.HTTPError, KeyError, TypeError, ValueError, struct.error):
             return {}
