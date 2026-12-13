@@ -26,6 +26,7 @@ Built for the [CoinGecko x Superteam hackathon](https://superteam.fun/earn/listi
 |---|---|
 | ![Position detail](docs/screenshots/wallet-token.png) | ![Pre-trade check](docs/screenshots/pretrade.png) |
 | ![Accuracy](docs/screenshots/accuracy.png) | ![Blink](docs/screenshots/blink.png) |
+| ![Slippage receipt](docs/screenshots/receipt.png) | ![Receipt: each swap, pool by pool](docs/screenshots/receipt-swaps.png) |
 
 ## How accurate is it
 
