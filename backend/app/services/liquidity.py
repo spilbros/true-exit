@@ -19,6 +19,7 @@ from app.core.pools import (
     onchain_price_usd,
     reconcile_prices,
     with_onchain_reserves,
+    with_second_hop_fee,
     with_quote_prices,
 )
 
@@ -71,6 +72,7 @@ async def load_token_liquidity(
     # price can trail them by a few percent, which the exit would inherit.
     built = reconcile_prices(built, live_price or market_price_usd)
     built = cap_by_via_depth(await with_via_liquidity(cg, built))
+    built = with_second_hop_fee(built)
     return TokenLiquidity(with_transfer_fee(built, fee), volume, fee, "onchain" if live_price else "coingecko")
 
 

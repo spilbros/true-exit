@@ -526,6 +526,12 @@ async def run(n_tokens: int, offset: int, out: Path, edges_only: bool = False) -
     summarise_edges(edges)
 
 
+# Said next to the published numbers: what, if anything, was tuned on overlapping data.
+TUNING_NOTE = (
+    "Nothing was tuned on this run. The error bands were set on a separate run (11 Dec 2026); the 0.3% "
+    "second-swap fee was measured on the 11 Dec published run, which shares 27 of these 84 tokens. "
+    "On the 57 tokens it doesn't share: 98% inside the range, median error 0.06%."
+)
 PUBLISH_PATH = ROOT / "backend" / "app" / "accuracy" / "latest.json"
 HIST_EDGES = [-10, -5, -3, -2, -1, -0.5, 0, 0.5, 1, 2, 3, 5, 10]  # % bins for model / Jupiter - 1
 
@@ -572,7 +578,7 @@ def build_summary(run: dict) -> dict:
             "sizes_usd": list(run["sizes_usd"]),
             "reference": "Jupiter lite-api /swap/v1/quote, token -> USDC (USDT for USDC itself), same token amount, seconds after the CoinGecko snapshot.",
             "error": "model / Jupiter - 1; positive means the model promised more than Jupiter pays.",
-            "tuning": "The error bands were last set on a separate run of different tokens (11 Dec 2026); this run was not used to tune them.",
+            "tuning": TUNING_NOTE,
             "unsellable_rule": f"Not scored when both the model and Jupiter return under {UNSELLABLE_SHARE:.0%} of paper value.",
         },
         "counts": {

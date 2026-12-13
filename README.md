@@ -27,24 +27,25 @@ Built for the [CoinGecko x Superteam hackathon](https://superteam.fun/earn/listi
 
 ## How accurate is it
 
-`scripts/accuracy.py` samples tokens from CoinGecko's top-volume and trending Solana pools, sells $20, $100, $1k, $5k and $20k of each through the model, and asks Jupiter for a live quote on the same amount seconds later. The latest published run (11 Dec 2026, 90 tokens, 393 scored sells) uses different tokens from the run the error bands were tuned on. The sample is drawn in turn from thin (under $50K), mid and deep pools:
+`scripts/accuracy.py` samples tokens from CoinGecko's top-volume and trending Solana pools, sells $20, $100, $1k, $5k and $20k of each through the model, and asks Jupiter for a live quote on the same amount seconds later. The latest published run (13 Dec 2026, 84 tokens, 400 scored sells) was not used to tune anything: the error bands were set on a separate run, and the 0.3% second-swap fee was measured on the 11 Dec run, which shares 27 of these tokens (on the 57 it doesn't: 98% inside, median 0.06%). The sample is drawn in turn from thin (under $50K), mid and deep pools:
 
 | | Jupiter inside our range | Median error |
 |---|---|---|
-| All sells | 97% | 0.30% |
-| $20k sells | 94% | 0.63% |
-| Tokens under $50K liquidity | 93% | 0.51% |
-| Tokens over $500K liquidity | 100% | 0.17% |
-| Constant-product pools (read on-chain) | 98% | 0.27% |
-| Concentrated pools | 96% | 0.23% |
+| All sells | 97% | 0.07% |
+| $20k sells | 96% | 0.48% |
+| Tokens under $50K liquidity | 89% | 0.44% |
+| Tokens over $500K liquidity | 100% | 0.05% |
+| Constant-product pools (read on-chain) | 98% | 0.05% |
+| Concentrated pools | 97% | 0.09% |
+| Pools paired with another token | 95% | 0.82% |
 
-Majors and stablecoins (SOL, USDC, USDT, JUP, RAY, WIF, BONK, PYTH, JTO) are measured separately at $1k, $20k, $100k and $1M and kept out of the numbers above: Jupiter was inside our range on 31 of 35 sells, SOL within 0.15% even at $1M. All four misses are $1M sells: BONK, PYTH and JTO have $0.4–0.7M of total liquidity, so the sell is larger than every pool combined (low confidence); RAY $1M is 4.7% above Jupiter, just past our range.
+Majors and stablecoins (SOL, USDC, USDT, JUP, RAY, WIF, BONK, PYTH, JTO) are measured separately at $1k, $20k, $100k and $1M and kept out of the numbers above: Jupiter was inside our range on 33 of 36 sells, SOL within 0.5% even at $1M. All three misses are $1M sells: BONK and PYTH have $0.4–0.6M of total liquidity, so the sell is larger than every pool combined (low confidence); RAY $1M is 4.5% above Jupiter, just past our range.
 
-Round trips (the pre-trade check: buy with USDC, sell the tokens straight back) are scored separately against Jupiter doing the same two quotes (`--round-trips`). On a fresh sample of 38 tokens (13 Dec 2026, $500 and $5,000): Jupiter inside our range on 85% of round trips, median gap 0.03 percentage points. Two earlier runs on other tokens that day found two range bugs, both fixed before this one: a cheap round trip's range had shrunk to a point (now at least ±0.25% of the trade), and tokens paired with another token pay that token's spread both ways, which the range had cancelled out.
+Round trips (the pre-trade check: buy with USDC, sell the tokens straight back) are scored separately against Jupiter doing the same two quotes (`--round-trips`). On a fresh sample of 38 tokens (13 Dec 2026, $500 and $5,000): Jupiter inside our range on 89% of round trips, median gap 0.03 percentage points. Two earlier runs on other tokens that day found two range bugs, both fixed before this one: a cheap round trip's range had shrunk to a point (now at least ±0.25% of the trade), and tokens paired with another token pay that token's spread both ways, which the range had cancelled out.
 
 Edge cases are run through the product's own wallet-row code with a $1,000 position: 15 tokens still on the pump.fun bonding curve (most traded) and 15 dead tokens (pools with $5K–500K in balances, no trades in 24h, over 30 days old, from CoinGecko's megafilter). On 13 Dec 2026 the page showed more than Jupiter pays (by over 5%) on 0 of 30. The first run of this check found one, a copycat "USDC" Jupiter won't route even for $1, which we priced at $854; wallet rows now probe Jupiter with $10 when a whole position has no route and count it as $0 if that fails too (`python scripts/accuracy.py --edges-only`).
 
-Median range width is 3.5%. On 10 Dec, before on-chain reads, the median error was 0.52%: CoinGecko's pool snapshots valued SOL up to 3.7% too high, and concentrated pools were guessed from their balances with default fees. Reading Raydium (AMM v4, CPMM) and PumpSwap vaults fixed the first; reading Orca Whirlpool and Raydium CLMM active liquidity and fees fixed the second (concentrated pools: 0.84% -> 0.24%). For MAX, x·y=k on the Raydium vaults gives 43.4437 SOL, the same as Jupiter's quote to the last digit.
+Median range width is 3.4%. On 13 Dec the median error dropped from 0.30% to 0.07% after charging pools paired with another token (PUMP, WBTC, …) for the second swap into SOL/USDC: Jupiter's own buy/sell spread on those tokens was 0.62% against 0.30% of first-pool fees. On 10 Dec, before on-chain reads, it was 0.52%: CoinGecko's pool snapshots valued SOL up to 3.7% too high, and concentrated pools were guessed from their balances with default fees. Reading Raydium (AMM v4, CPMM) and PumpSwap vaults fixed the first; reading Orca Whirlpool and Raydium CLMM active liquidity and fees fixed the second (concentrated pools: 0.84% -> 0.24%). For MAX, x·y=k on the Raydium vaults gives 43.4437 SOL, the same as Jupiter's quote to the last digit.
 
 Breakdown by pool type and confidence, the largest misses, and every row: [methodology page](https://trueexit.bucovskij.xyz/methodology), raw data in [`backend/app/accuracy/latest.json`](backend/app/accuracy/latest.json).
 
@@ -81,7 +82,7 @@ CoinGecko is credited on every page that shows its data.
 ## Methodology
 
 1. List every pool of the token (CoinGecko), against SOL, USDC or any other priced token. Pump.fun bonding curves are skipped.
-2. Read each pool's balances and fee: Raydium AMM v4, Raydium CPMM and PumpSwap pools from the blockchain, others from CoinGecko. Fees come from the pool account, the pool name, PumpSwap's published fee tiers (1.25% to 0.30% by market cap), or the DEX default; add the Token-2022 transfer fee.
+2. Read each pool's balances and fee: Raydium AMM v4, Raydium CPMM and PumpSwap pools from the blockchain, others from CoinGecko. Fees come from the pool account, the pool name, PumpSwap's published fee tiers (1.25% to 0.30% by market cap), or the DEX default; add the Token-2022 transfer fee, and 0.3% for the second swap when the pool is paired with another token.
 3. Drop pools priced more than 1.5× away from the market (dead liquidity) and re-centre the rest on one reference price: the live on-chain pools' price, or CoinGecko's market price when no pool was read on-chain.
 4. Price a sell of `a` tokens into a pool holding `x` tokens and `y` quote: `out = y·a(1−f) / (x + a(1−f))`. Whirlpool and Raydium CLMM pools use the same curve on their active liquidity (`x = L/√P`, `y = L·√P`), other concentrated pools on their balances, all capped at what the pool holds; a pool paired with an unchecked token worth 20× the side being sold is skipped; pools paired with another token are priced in two steps. A pool paired with a thin, unchecked token can pay out at most half of that token's liquidity outside the pool, and is dropped when there is none.
 5. Split the sell across pools so every pool ends at the same marginal price (bisection), which maximises the total. `loss = 1 − received / (amount × price)`.

@@ -162,3 +162,16 @@ def test_build_pools_skips_pool_with_unpriced_pair_token():
                         base_token_price_usd="1", quote_token_price_usd=None,
                         base_token_price_quote_token=None, quote_token_price_base_token=None)]
     assert build_pools(detail, MINT) == []
+
+
+def test_two_hop_pools_pay_the_second_swap_and_direct_pools_do_not():
+    from app.core.exit_model import Pool
+    from app.core.pools import SECOND_HOP_FEE, SOL, BuiltPool, with_second_hop_fee
+
+    pump = "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn"
+    direct = BuiltPool(Pool("a", "pumpswap", 1e6, 1e3, 150.0, 0.003), "pumpswap flat", SOL)
+    hop = BuiltPool(Pool("b", "pumpswap", 1e6, 1e5, 1.0, 0.003), "pumpswap flat", pump)
+    d, h = with_second_hop_fee([direct, hop])
+    assert d == direct
+    assert h.pool.fee == pytest.approx(1 - 0.997 * (1 - SECOND_HOP_FEE))
+    assert "second swap" in h.fee_source

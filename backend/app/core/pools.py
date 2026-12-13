@@ -29,6 +29,11 @@ INTERMEDIATE_MINTS = frozenset({
     "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn",  # JitoSOL
 })
 EXIT_MINTS = QUOTE_MINTS | INTERMEDIATE_MINTS
+# Selling into a pair token means a second swap, from it into SOL/USDC, which pays its
+# own pool fee and spread. Measured on the 11 Dec 2026 accuracy run: Jupiter's all-in
+# cost on two-hop tokens (half the $20 buy/sell spread) was 0.62% against 0.30% of
+# first-pool fees; for direct SOL/USDC pools the two agree within 0.07%.
+SECOND_HOP_FEE = 0.003
 # A pair token with this much DEX liquidity of its own is treated like a vetted
 # intermediate: the second hop is not where the cost is.
 LIQUID_VIA_USD = 1_000_000
@@ -361,3 +366,13 @@ def reconcile_prices(
             continue
         out.append(replace(b, pool=_recentre(b.pool, ref), price_drift=ratio - 1))
     return out
+
+
+def with_second_hop_fee(pools: list[BuiltPool]) -> list[BuiltPool]:
+    """Charge two-hop pools the second swap (pair token -> SOL/USDC) on top of their own fee."""
+    return [
+        replace(b, pool=replace(b.pool, fee=1 - (1 - b.pool.fee) * (1 - SECOND_HOP_FEE)),
+                fee_source=f"{b.fee_source} + {SECOND_HOP_FEE * 100:g}% second swap")
+        if b.two_hop else b
+        for b in pools
+    ]
