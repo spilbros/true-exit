@@ -1,6 +1,7 @@
 import { api, type Example, type TradeCheckReport } from "../api";
 import { esc, pct, sev, short, usd } from "../format";
 import { navigate, searchForm } from "../main";
+import { connect, solanaWallets } from "../solwallet";
 
 const EXAMPLE_WALLET = "AFR9z9591CwVVu6A5JBRQSSm8p3HXoXyyMj26VVCD7UY";
 const EXAMPLE_TOKEN = "NV2RYH954cTJ3ckFUpvfqaQXU4ARqqDH3562nFSpump"; // gitleaks:allow (public Solana mint address)
@@ -32,6 +33,10 @@ export function renderHome(view: HTMLElement): void {
       </p>
       <p class="mt-3 max-w-xl text-sm text-muted">Not a screener and not trading advice. One question answered: can you actually get out?</p>
       <div class="mt-10 max-w-xl">${searchForm({ large: true })}</div>
+      <div class="mt-3 hidden max-w-xl flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted" data-use-wallet>
+        <button type="button" class="btn btn-ghost px-3 py-1.5 text-sm" data-use-wallet-btn>Use my wallet</button>
+        <span data-use-wallet-note>Fills in your address from your wallet. Nothing is signed.</span>
+      </div>
       <div class="mt-4 max-w-xl" data-examples>
         <p class="text-sm text-muted">
           Try an example:
@@ -58,6 +63,39 @@ export function renderHome(view: HTMLElement): void {
   void loadLive(view);
   void loadStats(view);
   void loadLiveAccuracy(view);
+  bindUseWallet(view);
+}
+
+/** "Use my wallet": read the address from an installed Solana wallet and open its report.
+ *  Connect only (no signature); shown once a wallet has announced itself. */
+function bindUseWallet(view: HTMLElement): void {
+  const box = view.querySelector<HTMLElement>("[data-use-wallet]");
+  const btn = view.querySelector<HTMLButtonElement>("[data-use-wallet-btn]");
+  const note = view.querySelector<HTMLElement>("[data-use-wallet-note]");
+  if (!box || !btn || !note) return;
+  const show = () => {
+    const ws = solanaWallets();
+    if (!ws.length) return false;
+    btn.textContent = ws.length === 1 ? `Use my wallet (${ws[0].name})` : "Use my wallet";
+    box.classList.replace("hidden", "flex");
+    return true;
+  };
+  // Wallet extensions register a moment after the page loads, some later than others.
+  if (!show()) for (const ms of [300, 1000, 2500]) setTimeout(() => box.classList.contains("hidden") && show(), ms);
+  btn.addEventListener("click", async () => {
+    const [wallet] = solanaWallets();
+    if (!wallet) return;
+    btn.disabled = true;
+    try {
+      const c = await connect(wallet);
+      navigate(`/wallet/${c.account.address}`);
+    } catch (e) {
+      note.textContent = e instanceof Error && e.message ? `${wallet.name}: ${e.message}` : "The wallet didn't share an address.";
+      note.classList.add("loss");
+    } finally {
+      btn.disabled = false;
+    }
+  });
 }
 
 const LIVE_USD = 5_000;
