@@ -140,4 +140,6 @@ scripts/       accuracy harness, demo-wallet finder, probe
 ---
 
 Market data by [CoinGecko](https://www.coingecko.com/en/api). Quotes by [Jupiter](https://jup.ag).
-Estimates, not financial advice. TrueExit never asks for keys and never trades for you.
+Estimates, not financial advice. TrueExit never asks for keys; any blink buy or sell is signed in your own wallet.
+
+License: [MIT](LICENSE).

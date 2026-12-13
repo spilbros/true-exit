@@ -313,10 +313,13 @@ def cap_by_via_depth(pools: list[BuiltPool]) -> list[BuiltPool]:
 
 
 def onchain_price_usd(pools: list[BuiltPool]) -> float | None:
-    """Liquidity-weighted spot price across pools read on-chain, or None if there are none."""
-    # Weighted by live depth (quote side x 2, or what a concentrated pool really holds),
-    # not CoinGecko's possibly stale liquidity figure.
-    live = [(b.spot_price_usd, b.pool.liquidity_usd)
+    """Spot price across pools read on-chain, weighted by what each can pay a seller,
+    or None if there are none."""
+    # Weight = the quote side the pool really holds (x 2), not its total value: a
+    # concentrated pool priced outside its range holds only the token, so its "spot"
+    # is no trade anyone can make (13 Dec 2026, 2027: a Raydium CLMM with $555 of the
+    # token and 0.05 SOL, spot +79%, moved the reference price +4% weighted by value).
+    live = [(b.spot_price_usd, 2 * min(b.pool.quote_reserve, b.pool.quote_cap) * b.pool.quote_price_usd)
             for b in pools if b.onchain and b.spot_price_usd > 0]
     total = sum(w for _, w in live)
     return sum(p * w for p, w in live) / total if total > 0 else None

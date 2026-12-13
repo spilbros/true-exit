@@ -103,6 +103,8 @@ function showHits(el: HTMLElement, list: SearchHit[], q: string): void {
   el.classList.remove("hidden");
 }
 
+const REPO_URL = "https://github.com/spilbros/true-exit";
+
 function shell(content: string, withSearch: boolean): string {
   return `<div class="flex min-h-screen flex-col">
     <header class="border-b border-rule">
@@ -110,6 +112,7 @@ function shell(content: string, withSearch: boolean): string {
         <div class="flex items-baseline gap-6">
           <a href="/" data-nav class="font-display text-lg font-semibold tracking-tight text-ink">TrueExit</a>
           <a href="/methodology" data-nav class="link whitespace-nowrap text-sm text-ink-2">How it works</a>
+          <a href="${REPO_URL}" target="_blank" rel="noopener" class="link whitespace-nowrap text-sm text-ink-2">Source</a>
         </div>
         ${withSearch ? `<div class="w-full sm:w-auto sm:min-w-[26rem]">${searchForm()}</div>` : ""}
       </div>
@@ -118,7 +121,7 @@ function shell(content: string, withSearch: boolean): string {
     <footer class="border-t border-rule">
       <div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-5 py-5 text-xs text-muted sm:px-8">
         <span>Market data by <a class="link" href="https://www.coingecko.com/en/api" target="_blank" rel="noopener">CoinGecko</a> · live quotes by <a class="link" href="https://jup.ag" target="_blank" rel="noopener">Jupiter</a></span>
-        <span><a class="link" href="/methodology" data-nav>Methodology &amp; accuracy</a> · Estimates, not financial advice. We never touch your keys or trade for you.</span>
+        <span><a class="link" href="/methodology" data-nav>Methodology &amp; accuracy</a> · <a class="link" href="${REPO_URL}" target="_blank" rel="noopener">Open source (MIT)</a> · Estimates, not financial advice. We never touch your keys or trade for you.</span>
       </div>
     </footer>
   </div>`;

@@ -190,3 +190,14 @@ def test_pool_pricing_its_pair_token_off_itself_is_dropped():
     built_pools = build_pools([pool("a", junk, 301, 968_800_000, 0.01434, 46_000),
                                pool("b", SOL, 1_000, 60_000, 1.0, 60.0)], MINT)
     assert [b.pool.address for b in built_pools] == ["b"]
+
+
+def test_one_sided_concentrated_pool_barely_moves_the_reference_price():
+    # 2027, 13 Dec 2026: pumpswap 143.8M tokens / 151.2 SOL; a Raydium CLMM out of range
+    # holding 9.2M tokens and 0.05 SOL, its active-liquidity spot 79% above.
+    pump = replace(built("pump", "pumpswap", 143_806_872, 151.214), onchain=True)
+    clmm_pool = Pool("clmm", "raydium-clmm", 104_317_360, 196.47, 60.0, 0.0015, True,
+                     quote_cap=0.051, tvl_usd=558.0)
+    clmm = replace(BuiltPool(clmm_pool, "on-chain", SOL), onchain=True)
+    price = onchain_price_usd([pump, clmm])
+    assert abs(price / pump.spot_price_usd - 1) < 0.001
