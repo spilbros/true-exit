@@ -26,7 +26,7 @@ Draft (numbers from 13 Dec; refresh from the live page before posting; attach th
 https://github.com/spilbros/true-exit
 
 ## Demo video (≤3 min) *
-https://www.youtube.com/watch?v=lsRsFKFxrHo
+https://youtu.be/t6fnhmEAlfA
 
 ## Project name and one-line pitch *
 **TrueExit** — the price on screen isn't what you get: TrueExit shows what a Solana wallet or position would actually pay out if you sold it today, the largest size you can get in and out of for under 3%, and which tokens you can't exit at all, with every number checked against a live Jupiter quote.
