@@ -6,6 +6,7 @@ import {
   checkGrid,
   confidenceChip,
   errorBox,
+  retryable,
   flagList,
   jupiterLine,
   jupiterSwapUrl,
@@ -42,7 +43,7 @@ export function renderWallet(view: HTMLElement, wallet: string): Cleanup {
       bindSafe(view, report);
     } catch (e) {
       if (!alive) return;
-      view.innerHTML = errorBox(e instanceof ApiError ? e.message : "Something went wrong loading this wallet.");
+      view.innerHTML = errorBox(e instanceof ApiError ? e.message : "Something went wrong loading this wallet.", retryable(e) ? "Try again" : null);
       view.querySelector("[data-retry]")?.addEventListener("click", load);
     }
   };

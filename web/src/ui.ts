@@ -1,4 +1,5 @@
 import type { CheckStatus, Confidence, Flag, JupiterCheck, PoolView, RangePosition } from "./api";
+import { ApiError } from "./api";
 import { esc, pct, signedPct, usd } from "./format";
 
 export const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -152,11 +153,16 @@ export function skeleton(lines: string[]): string {
   return lines.map((w) => `<div class="skeleton h-4 ${w}"></div>`).join("");
 }
 
-export function errorBox(message: string, retryLabel = "Try again"): string {
+export function errorBox(message: string, retryLabel: string | null = "Try again"): string {
   return `<div class="panel p-6" role="alert">
     <p class="text-ink">${esc(message)}</p>
-    <button class="btn btn-ghost mt-4 px-4 py-2 text-sm" data-retry>${esc(retryLabel)}</button>
+    ${retryLabel ? `<button class="btn btn-ghost mt-4 px-4 py-2 text-sm" data-retry>${esc(retryLabel)}</button>` : `<a class="btn btn-ghost mt-4 inline-block px-4 py-2 text-sm" href="/" data-nav>Check another address</a>`}
   </div>`;
+}
+
+/** Retrying can't fix a 4xx (wrong kind of address, invalid input): offer a new search instead. */
+export function retryable(e: unknown): boolean {
+  return !(e instanceof ApiError) || e.status >= 500 || e.status === 429;
 }
 
 /** Where the numbers came from: every CoinGecko response used, fresh or from our 60-second cache. */

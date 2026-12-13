@@ -2,7 +2,7 @@ import { ApiError, api, type PoolView, type TradeCheckReport } from "../api";
 import { SizeChart, interpolate } from "../chart";
 import { cents, esc, lossText, parseAmount, pct, price, sev, short, validAmount, tokens, usd } from "../format";
 import type { Cleanup } from "../main";
-import { checkGrid, confidenceChip, errorBox, flagList, gapText, jupiterSwapUrl, metaLine, poolTable, priceSource, rangeChip, rangeText, safePref, skeleton, type SafeBudget, budgetToggle, exitFeePct, feeDominated, limitValue, USDC } from "../ui";
+import { checkGrid, confidenceChip, errorBox, retryable, flagList, gapText, jupiterSwapUrl, metaLine, poolTable, priceSource, rangeChip, rangeText, safePref, skeleton, type SafeBudget, budgetToggle, exitFeePct, feeDominated, limitValue, USDC } from "../ui";
 
 const PRESETS = [500, 5_000, 25_000, 50_000];
 const DEFAULT_USD = 5_000;
@@ -79,7 +79,7 @@ export function renderToken(view: HTMLElement, mint: string): Cleanup {
       }
     } catch (e) {
       if ((e as Error).name === "AbortError") return;
-      body.innerHTML = errorBox(e instanceof ApiError ? e.message : "Something went wrong checking this token.");
+      body.innerHTML = errorBox(e instanceof ApiError ? e.message : "Something went wrong checking this token.", retryable(e) ? "Try again" : null);
       body.querySelector("[data-retry]")?.addEventListener("click", () => load(amount));
       if (e instanceof ApiError && e.status === 404) head.innerHTML = `<p class="label">Token ${esc(short(mint))}</p>`;
     } finally {
