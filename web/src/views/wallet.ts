@@ -415,7 +415,12 @@ function bindSafe(scope: HTMLElement, r: PortfolioReport): void {
       const v = safeUsd(h, b);
       if (!h.likely_spam) total += v ?? 0;
       const cell = scope.querySelector<HTMLElement>(`[data-safe-cell="${CSS.escape(h.mint)}"]`);
-      if (cell) cell.innerHTML = v == null ? "—" : v >= h.paper_usd * 0.999 && v > 0 ? `<span class="text-muted">all</span>` : usd(v);
+      if (cell)
+        cell.innerHTML =
+          v == null ? "—"
+          : v >= h.paper_usd * 0.999 && v > 0 ? `<span class="text-muted">all</span>`
+          : v < 10 ? `<span class="text-faint" title="Even a $10 sell loses more than ${b}% here: pool fees or a thin pool use the budget up">none</span>`
+          : usd(v);
     }
     const tile = scope.querySelector<HTMLElement>("[data-safe-total]");
     if (tile) tile.innerHTML = `${usd(total)} <span class="text-base text-muted">of ${usd(r.paper_usd)}</span>`;
