@@ -44,6 +44,8 @@ from app.core.pools import CASH_MINTS, INTERMEDIATE_MINTS, USDC  # noqa: E402
 from app.clients.jupiter import JupiterClient  # noqa: E402
 from app.services.liquidity import load_token_liquidity  # noqa: E402
 from app.services.portfolio import analyse_holding  # noqa: E402
+from app.services.token import trade_check  # noqa: E402
+from app.clients.cache import TTLCache  # noqa: E402
 
 JUP_QUOTE = "https://lite-api.jup.ag/swap/v1/quote"
 USDC_DECIMALS = 6
@@ -67,6 +69,9 @@ MAJOR_SIZES_USD = (1_000, 20_000, 100_000, 1_000_000)
 # curve (no pool we model; Jupiter can route them) and dead tokens (pools with real
 # balances, no trades for a day, over 30 days old). The question for these is not
 # "how close is the model" but "does the page say something true".
+# Round trips (the pre-trade check): buy with USDC, sell the tokens straight back, through
+# the product's trade_check, against Jupiter doing the same two quotes.
+RT_SIZES_USD = (500, 5_000)
 EDGE_POSITION_USD = 1_000
 EDGE_PER_GROUP = 15
 OVERSTATE_TOLERANCE = 0.05  # headline more than 5% (and $1) above Jupiter = we promised too much
@@ -311,6 +316,61 @@ def summarise_edges(edges: list[dict]) -> None:
         print(f"  overstated: {sum(e['overstated'] for e in rs)} of {len(rs)}")
 
 
+async def run_round_trips(n_tokens: int, offset: int, out: Path) -> None:
+    """Pre-trade round trips: our model's buy-then-sell-back against Jupiter's two quotes."""
+    rows: list[dict] = []
+    # An in-memory cache so the second size reuses the first one's CoinGecko responses.
+    async with (
+        CoinGeckoClient(coingecko_api_key(), cache=TTLCache(":memory:")) as cg,
+        SolanaRPC(solana_rpc_url()) as rpc,
+        JupiterClient() as jup,
+    ):
+        mints = [m for m in await sample_tokens(cg, n_tokens, offset) if m not in MAJORS]
+        for i, mint in enumerate(mints, 1):
+            for usd in RT_SIZES_USD:
+                try:
+                    r = await trade_check(cg, jup, mint, usd, rpc)
+                except Exception as e:  # noqa: BLE001
+                    print(f"[{i}/{len(mints)}] {mint} ${usd} error: {type(e).__name__} {e}")
+                    continue
+                j = r.jupiter
+                if r.check is None or j is None or j.round_trip_pct is None:
+                    print(f"[{i}/{len(mints)}] {r.token.symbol[:12]:12} ${usd}: no model or no Jupiter round trip")
+                    continue
+                rows.append({
+                    "mint": mint, "symbol": r.token.symbol, "size_usd": usd,
+                    "liquidity_usd": round(r.token.exit_liquidity_usd),
+                    "model_round_trip_pct": round(j.model_round_trip_pct, 3),
+                    "jupiter_round_trip_pct": round(j.round_trip_pct, 3),
+                    "gap_pp": round(j.model_round_trip_pct - j.round_trip_pct, 3),
+                    "sell_back_error_pct": round(j.diff_pct, 3) if j.diff_pct is not None else None,
+                    "in_range": j.vs_range == "inside", "vs_range": j.vs_range,
+                })
+                print(f"[{i}/{len(mints)}] {r.token.symbol[:12]:12} ${usd:>5}: model {j.model_round_trip_pct:6.2f}% "
+                      f"jupiter {j.round_trip_pct:6.2f}%  {j.vs_range}")
+        calls = cg.calls
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps({"created": datetime.now(UTC).isoformat(), "coingecko_calls": calls,
+                               "sizes_usd": RT_SIZES_USD, "round_trips": rows}, indent=1))
+    print(f"\nsaved {out}  (CoinGecko calls: {calls})")
+    print(json.dumps(round_trip_summary(rows), indent=1))
+
+
+def round_trip_summary(rows: list[dict]) -> dict:
+    def stats(rs: list[dict]) -> dict:
+        if not rs:
+            return {"n": 0}
+        return {
+            "n": len(rs),
+            "in_range_pct": round(sum(r["in_range"] for r in rs) / len(rs) * 100, 1),
+            "median_abs_gap_pp": round(statistics.median(abs(r["gap_pp"]) for r in rs), 3),
+            "p90_abs_gap_pp": round(_q([abs(r["gap_pp"]) for r in rs], 0.9), 3),
+            "median_jupiter_round_trip_pct": round(statistics.median(r["jupiter_round_trip_pct"] for r in rs), 3),
+        }
+    return {"overall": stats(rows),
+            "by_size": [{"size_usd": s, **stats([r for r in rows if r["size_usd"] == s])} for s in RT_SIZES_USD]}
+
+
 def pool_class(r: dict) -> str:
     if r["share_two_hop"] > 0.10:
         return "two-hop"
@@ -541,6 +601,9 @@ def build_summary(run: dict) -> dict:
         # Bonding-curve and dead tokens through the product's own code: what the page shows.
         "edge_cases": run.get("edges", []),
         "edge_cases_created": run.get("edges_created", run["created"]),
+        # Pre-trade round trips (buy, then sell straight back) against Jupiter's two quotes.
+        "round_trips": ({"created": run["round_trips_created"], **round_trip_summary(run["round_trips"]),
+                         "rows": run["round_trips"]} if run.get("round_trips") else None),
         "rows": [
             {"mint": r["mint"], "symbol": r["symbol"], "size_usd": r["size_usd"], "pool_class": pool_class(r),
              "confidence": r["confidence"], "model_usd": round(r["model_usd"], 4), "low_usd": round(r["low_usd"], 4),
@@ -558,6 +621,8 @@ def main() -> None:
     ap.add_argument("--offset", type=int, default=0, help="skip the first N sampled tokens (holdout runs)")
     ap.add_argument("--out", type=Path)
     ap.add_argument("--edges-only", action="store_true", help="only the bonding-curve and dead-token group")
+    ap.add_argument("--round-trips", action="store_true", help="pre-trade round trips (buy + sell back) vs Jupiter")
+    ap.add_argument("--merge-round-trips", type=Path, metavar="RT_RUN", help="with --publish: add this round-trip run")
     ap.add_argument("--merge-edges", type=Path, metavar="EDGE_RUN",
                     help="with --publish: take edge_cases from this run instead")
     ap.add_argument("--report", type=Path, help="summarise a saved run instead of measuring")
@@ -570,6 +635,9 @@ def main() -> None:
         if args.merge_edges:
             edge_run = json.loads(args.merge_edges.read_text())
             data["edges"], data["edges_created"] = edge_run.get("edges", []), edge_run["created"]
+        if args.merge_round_trips:
+            rt = json.loads(args.merge_round_trips.read_text())
+            data["round_trips"], data["round_trips_created"] = rt["round_trips"], rt["created"]
         PUBLISH_PATH.write_text(json.dumps(build_summary(data), indent=1))
         print(f"published {PUBLISH_PATH}")
         return
@@ -579,6 +647,9 @@ def main() -> None:
         summarise_edges(data.get("edges", []))
         return
     out = args.out or data_dir() / "accuracy" / f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}.json"
+    if args.round_trips:
+        asyncio.run(run_round_trips(args.tokens, args.offset, out))
+        return
     asyncio.run(run(0 if args.edges_only else args.tokens, args.offset, out, args.edges_only))
 
 

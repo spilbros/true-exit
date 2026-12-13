@@ -127,6 +127,7 @@ function renderAccuracy(box: HTMLElement, a: Accuracy): void {
     <p class="mt-2 text-sm text-muted">High confidence means the sell goes almost entirely through classic pools we read on-chain, where the formula is exact. Medium misses mostly on the safe side: concentrated pools hold more depth near the price than we can see, so Jupiter pays more than our top end. Low confidence means missing inputs (no recent trades, or a sell larger than the reported liquidity). Its range is ±25% or wider, so it rarely misses, but the point estimate is weak.</p>
     ${misses(a)}
     ${majors(a)}
+    ${roundTrips(a)}
     ${edgeCases(a)}
     <p class="mt-6 text-sm text-muted">
       Every scored sell is in <a class="link" href="/api/accuracy" target="_blank" rel="noopener">the raw data (JSON)</a>.
@@ -296,6 +297,43 @@ function majors(a: Accuracy): string {
     <p class="mt-2 text-xs text-muted">Error = model ÷ Jupiter − 1. ✕ Jupiter was outside the range we showed. n/a: Jupiter returned no quote. USDC is quoted into USDT.
       Liquidity is the total across the pools we can see. Every miss is a $1M sell. For BONK, PYTH and JTO that is larger than all their pools combined: we mark it low confidence, but the model still finds more depth than Jupiter pays for. RAY at $1M lands 2% past our range.
       In the product, a live Jupiter quote outside our range widens the range to include it, so these gaps would not be shown as they are here.</p>`;
+}
+
+/** The pre-trade check's round trip (buy, then sell straight back) against Jupiter's two quotes. */
+function roundTrips(a: Accuracy): string {
+  const rt = a.round_trips;
+  if (!rt || !rt.overall.n) return "";
+  const o = rt.overall;
+  const date = new Date(rt.created).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  const misses = rt.rows.filter((r) => !r.in_range).sort((x, y) => Math.abs(y.gap_pp) - Math.abs(x.gap_pp));
+  const below = misses.filter((r) => r.vs_range === "below");
+  const pp = (v: number) => `${v.toFixed(2)} pp`;
+  return `
+    <h3 class="mt-10 font-semibold">Round trips: buy, then sell straight back</h3>
+    <p class="mt-1 text-sm text-muted">The pre-trade check's number, measured on its own (${date}, ${new Set(rt.rows.map((r) => r.mint)).size} tokens not used for tuning).
+      We buy $500 and $5,000 with USDC in the model and sell the tokens back; Jupiter quotes the same buy and then sells the tokens it would have given.
+      Gap = our round-trip loss minus Jupiter's, in percentage points.</p>
+    <div class="mt-3 overflow-x-auto"><table class="w-full min-w-[28rem] text-sm">
+      <thead><tr class="border-b border-rule-2 text-left">
+        <th scope="col" class="label py-2 pr-4 font-normal">Buy size</th>
+        <th scope="col" class="label py-2 pr-4 text-right font-normal">Round trips</th>
+        <th scope="col" class="label py-2 pr-4 text-right font-normal">Jupiter inside our range</th>
+        <th scope="col" class="label py-2 pr-4 text-right font-normal">Median gap</th>
+        <th scope="col" class="label py-2 text-right font-normal">Typical round trip</th>
+      </tr></thead>
+      <tbody>${[...rt.by_size.map((r) => [sizeLabel(r.size_usd), r] as const), ["All", o] as const]
+        .filter(([, r]) => r.n)
+        .map(
+          ([label, r]) => `<tr class="border-b border-rule">
+          <th scope="row" class="py-2.5 pr-4 text-left font-normal text-ink">${label}</th>
+          <td class="num py-2.5 pr-4 text-right text-ink-2">${r.n}</td>
+          <td class="num py-2.5 pr-4 text-right text-ink">${pct(r.in_range_pct!, 0)}</td>
+          <td class="num py-2.5 pr-4 text-right text-ink-2">${pp(r.median_abs_gap_pp!)}</td>
+          <td class="num py-2.5 text-right text-muted">${pct(r.median_jupiter_round_trip_pct!, 1)}</td></tr>`,
+        )
+        .join("")}</tbody></table></div>
+    <p class="mt-2 text-xs text-muted">${misses.length ? `Outside our range: ${misses.length}. ` : ""}${below.length ? `Where Jupiter costs more than our range (${below.map((r) => `${esc(r.symbol)} ${sizeLabel(r.size_usd)} ${pp(r.gap_pp)}`).join(", ")}), the check shows Jupiter's figure instead of ours; the rest are on the safe side.` : ""}
+      Two fixes came out of earlier round-trip runs on other tokens the same day: the range of a cheap round trip had shrunk to a point (now at least ±0.25% of the trade), and tokens paired with another token (ADAM / WBTC, which Jupiter reaches via USDC → cbBTC → WBTC) pay that token's spread both ways, which the range now keeps.</p>`;
 }
 
 const EDGE_GROUPS: Record<AccuracyEdge["group"], [string, string]> = {

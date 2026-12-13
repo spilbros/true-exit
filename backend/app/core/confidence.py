@@ -75,11 +75,10 @@ class Assessment:
 
 def price_band(b: BuiltPool) -> tuple[float, float]:
     """The reference-price part of a pool's band: it cancels in a round trip.
-    A vetted two-hop band is all price error (the intermediate token's price), so it cancels too;
-    an unknown intermediate's band is mostly its depth, which doesn't."""
-    if b.two_hop and not b.unknown_via:
-        return min(BAND_PRICE[0], BAND_TWO_HOP[0]), max(BAND_PRICE[1], BAND_TWO_HOP[1])
-    return BAND_PRICE_ONCHAIN if b.onchain and not b.pool.concentrated else BAND_PRICE
+    A two-hop pool's extra band doesn't: converting USDC into the intermediate token and
+    back pays that token's pool fees and spread on both legs (seen 13 Dec 2026: Jupiter
+    buys ADAM via USDC -> cbBTC -> WBTC -> ADAM, 0.5-0.8% fewer tokens than the model)."""
+    return BAND_PRICE_ONCHAIN if b.onchain and not b.pool.concentrated and not b.two_hop else BAND_PRICE
 
 
 def band(b: BuiltPool, size_to_liquidity: float) -> tuple[float, float]:

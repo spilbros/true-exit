@@ -20,6 +20,7 @@ from app.core.position import LOSS_BUDGETS_PCT, CURVE_MIN_USD
 from app.schemas import MaxSell, RoundTripPoint, TradeCheck
 
 CURVE_POINTS = 16
+ROUND_TRIP_MIN_HALF_WIDTH = 0.0025  # 0.25% of the trade: see TradeCheck range below (calibrated on the 13 Dec round-trip run)
 
 
 def _round_trip(sell_pools: list, buy_pools: list, price: float, usd: float) -> tuple[float, float, float, object, object]:
@@ -111,6 +112,10 @@ def analyse_trade(
     # no route among these pools pays both legs' fees at less than the cheapest one.
     cheapest_fee = min((p.fee for p in sell_pools if p.token_reserve > 0), default=0.0)
     ceiling = usd * (1 - cheapest_fee) ** 2
+    # With the price error cancelled, a small or deep round trip's range collapses to a
+    # point; Jupiter's routes (extra USDC/SOL hops, rounding) still land a few hundredths
+    # of a percent off. Never narrower than this share of the trade on either side.
+    floor = usd * ROUND_TRIP_MIN_HALF_WIDTH
     return TradeCheck(
         usd=usd,
         tokens=tokens,
@@ -120,9 +125,10 @@ def analyse_trade(
         # Range of the round trip: both legs' depth errors compound, but their price error
         # cancels (the buy and the sell-back meet the same reference price).
         sell_back_low_usd=max(0.0, min(back * (entry_a.low_usd / buy.output_usd - entry_a.price_lo)
-                              * (exit_a.low_usd / back - exit_a.price_lo), back)) if back and buy.output_usd else 0.0,
+                              * (exit_a.low_usd / back - exit_a.price_lo), back - floor)) if back and buy.output_usd else 0.0,
         sell_back_high_usd=max(min(
-            back * (entry_a.high_usd / buy.output_usd - entry_a.price_hi) * (exit_a.high_usd / back - exit_a.price_hi),
+            max(back * (entry_a.high_usd / buy.output_usd - entry_a.price_hi) * (exit_a.high_usd / back - exit_a.price_hi),
+                back + floor),
             ceiling,
         ), back) if back and buy.output_usd else 0.0,
         exit_loss_pct=loss_pct(tokens, price, back),

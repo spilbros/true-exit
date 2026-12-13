@@ -240,6 +240,30 @@ export interface AccuracyEdge {
   outcome: "ok" | "zero" | "unconfirmed" | "overstated";
 }
 
+export interface RoundTripStats {
+  n: number;
+  in_range_pct?: number;
+  median_abs_gap_pp?: number;
+  p90_abs_gap_pp?: number;
+  median_jupiter_round_trip_pct?: number;
+}
+
+export interface AccuracyRoundTrips {
+  created: string;
+  overall: RoundTripStats;
+  by_size: (RoundTripStats & { size_usd: number })[];
+  rows: {
+    mint: string;
+    symbol: string;
+    size_usd: number;
+    model_round_trip_pct: number;
+    jupiter_round_trip_pct: number;
+    gap_pp: number;
+    in_range: boolean;
+    vs_range: "inside" | "below" | "above" | null;
+  }[];
+}
+
 export interface AccuracyStats {
   n: number;
   median_pct?: number;
@@ -289,6 +313,7 @@ export interface Accuracy {
   majors?: AccuracyMajor[];
   edge_cases?: AccuracyEdge[];
   edge_cases_created?: string;
+  round_trips?: AccuracyRoundTrips | null;
 }
 
 export class ApiError extends Error {
