@@ -145,11 +145,15 @@ class Swap:
 
     @property
     def volume_usd(self) -> float:
-        """What went in: the legs that pay with a token no other leg produced. A route split
-        across pools in parallel adds up; a chain (SOL -> USDC -> token) counts its first hop."""
+        """The swap's size. Legs split across pools in parallel add up; a chain
+        (SOL -> USDC -> token) counts one hop, not each."""
         made = {s.leg.got for s in self.legs}
-        entry = [s.leg.volume_usd for s in self.legs if s.leg.paid not in made]
-        return sum(entry) if entry else max(s.leg.volume_usd for s in self.legs)
+        spent = {s.leg.paid for s in self.legs}
+        entry = sum(s.leg.volume_usd for s in self.legs if s.leg.paid not in made)
+        exit_ = sum(s.leg.volume_usd for s in self.legs if s.leg.got not in spent)
+        # Larger of what went in and what came out: a swap paid partly in USDC (routed via SOL)
+        # and partly in SOL would otherwise count only the USDC part.
+        return max(entry, exit_) or max(s.leg.volume_usd for s in self.legs)
 
     @property
     def ends(self) -> tuple[str, str]:

@@ -113,3 +113,10 @@ def test_parallel_split_adds_up_chain_counts_first_hop():
                             trade("buy", 1.0, 50, 0, vol=199, tx="C", pool="P1", other=USDC)])[0]
     assert chain.volume_usd == 200  # SOL -> USDC -> token: only the SOL going in
     assert chain.ends == (SOL, TOKEN)
+
+
+def test_swap_paid_in_two_tokens_counts_what_came_out():
+    mixed = rc.group_swaps([trade("buy", 1.0, 50, 0, vol=983, tx="M", pool="SOLUSDC", token=SOL, other=USDC),
+                            trade("buy", 1.0, 50, 0, vol=7995, tx="M", pool="P1")])[0]
+    # USDC -> SOL ($983), then SOL (the wallet's own plus the swapped) -> token ($7,995)
+    assert mixed.volume_usd == 7995
