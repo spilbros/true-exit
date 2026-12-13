@@ -58,6 +58,8 @@ The same check runs live on any token page (*Verify against Jupiter*, `GET /api/
 
 **Live checks.** The run above is fixed in time; the product also keeps score continuously. Every model-vs-Jupiter comparison a real request already makes (wallet positions, the sell slider, token round trips, the *Verify against Jupiter* button) is stored in SQLite, one per token, size band and hour, and scored the same way: the raw model before any Jupiter adjustment. `GET /api/accuracy/live?window=24h|7d|all` returns the share inside our range and the median / p90 absolute error; the homepage and the "Live checks" section of `/methodology` show it, with no percentage until there are 10 checks ([`backend/app/services/live_accuracy.py`](backend/app/services/live_accuracy.py)).
 
+**Share cards.** Token and wallet links unfurl with their numbers: nginx adds Open Graph / Twitter tags to `/token/{mint}` and `/wallet/{address}` pointing at `/api/og/token/{mint}.png?usd=` and `/api/og/wallet/{address}.png`, 1200×630 PNGs the API draws with Pillow from the same report (cached 5 minutes). Only the base58 address and a numeric size from the URL reach the tags.
+
 ## Use TrueExit from your own app
 
 One public endpoint answers the question the site is built around: how big a buy can you still get back out of?

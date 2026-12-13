@@ -28,7 +28,7 @@ from app.schemas import (
     Examples, MaxSafeAnswer, PortfolioReport, ReportMeta, Resolved, SearchResults, SellQuote, Source, TradeCheckReport, Verification,
 )
 from app.services import demo_finder
-from app.services import public_api
+from app.services import og, public_api
 from app.services.buy import BuyError, build_buy, confirm
 from app.services.sell import build_sell, sell_setup
 from app.services import search as search_service
@@ -337,6 +337,42 @@ async def v1_max_safe(
     if budget not in public_api.BUDGETS_PCT:
         raise HTTPException(422, "budget must be 1, 3 or 5")
     return await _run(f"v1 maxsafe {mint}", public_api.max_safe, mint, budget, _base_url(request))
+
+
+# --- Share images (Open Graph) for token and wallet pages -------------------------
+og_cache = og.ImageCache()
+OG_HEADERS = {"Cache-Control": f"public, max-age={og.CACHE_S}"}
+
+
+@app.get("/api/og/token/{mint}.png", response_class=Response)
+async def og_token(
+    mint: str = Path(description="Token mint address"),
+    usd: float = Query(5000.0, gt=0, le=10_000_000, description="Buy size shown on the card"),
+) -> Response:
+    """1200x630 card for sharing a token page: max safe size and the round trip at `usd`."""
+    _check_address(mint)
+    key = f"token:{mint}:{usd:.2f}"
+    png = og_cache.get(key)
+    if png is None:
+        report = await _run(f"og {mint}", token_service.trade_check, mint, usd)
+        png = og.token_card(report)
+        og_cache.set(key, png)
+    return Response(png, media_type="image/png", headers=OG_HEADERS)
+
+
+@app.get("/api/og/wallet/{wallet}.png", response_class=Response)
+async def og_wallet(wallet: str = Path(description="Solana wallet address")) -> Response:
+    """1200x630 card for sharing a wallet report: paper value vs what you'd get."""
+    _check_address(wallet)
+    key = f"wallet:{wallet}"
+    png = og_cache.get(key)
+    if png is None:
+        if await _run(f"program {wallet}", lambda _cg, _jup, rpc=None, **_: rpc.is_program(wallet)):
+            raise HTTPException(422, PROGRAM_ADDRESS)
+        report = await _run(f"og wallet {wallet}", build_report, wallet)
+        png = og.wallet_card(report)
+        og_cache.set(key, png)
+    return Response(png, media_type="image/png", headers=OG_HEADERS)
 
 
 # --- Solana Actions (Blink): "Check before you buy" ------------------------------
