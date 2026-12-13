@@ -385,7 +385,7 @@ class ReceiptSwap(BaseModel):
     paid_mint: str
     got_symbol: str
     got_mint: str
-    volume_usd: float  # the largest hop
+    volume_usd: float  # what went in: parallel hops add up, a chain counts its first hop
     cost_usd: float | None  # all hops added up; None when a hop has no reference
     cost_pct: float | None
     confidence: Literal["high", "medium", "low"] | None  # the weakest hop

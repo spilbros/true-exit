@@ -26,15 +26,6 @@ def _iso(ts: float) -> str:
     return datetime.fromtimestamp(ts, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
-def _ends(swap: rc.Swap) -> tuple[str, str]:
-    """(mint paid, mint received) for the whole transaction, across its legs."""
-    ins = [(s.leg.other, s.leg.token) if s.leg.side == "buy" else (s.leg.token, s.leg.other) for s in swap.legs]
-    froms, tos = {a for a, _ in ins}, {b for _, b in ins}
-    paid = next((a for a, _ in ins if a not in tos), ins[0][0])
-    got = next((b for _, b in ins if b not in froms), ins[-1][1])
-    return paid, got
-
-
 async def build_receipt(cg: CoinGeckoClient, jup: JupiterClient, wallet: str, **_) -> ReceiptReport:
     started = time.monotonic()
     now = int(time.time())
@@ -69,7 +60,7 @@ async def build_receipt(cg: CoinGeckoClient, jup: JupiterClient, wallet: str, **
 
     out = []
     for s in top:
-        paid, got = _ends(s)
+        paid, got = s.ends
         out.append(ReceiptSwap(
             tx=s.tx, time=_iso(s.ts), paid_symbol=sym(paid), paid_mint=paid, got_symbol=sym(got), got_mint=got,
             volume_usd=s.volume_usd, cost_usd=s.cost_usd, cost_pct=s.cost_pct, confidence=s.confidence,

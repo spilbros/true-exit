@@ -64,10 +64,10 @@ def test_cost_buy_and_sell():
     assert rc.leg_cost_usd(leg("buy", 0.99, 1, 0, vol=99), 1.0) < 0
 
 
-def test_routed_swap_is_one_transaction_sized_by_its_largest_leg():
+def test_routed_swap_is_one_transaction_sized_by_its_first_hop():
     recs = [
-        trade("buy", 1.0, 50, 0, vol=200, tx="A", pool="SOLUSDC", token=SOL, other=USDC),
-        trade("buy", 2.0, 50, 0, vol=198, tx="A", pool="P1"),
+        trade("sell", 1.0, 50, 0, vol=200, tx="A", pool="SOLUSDC", token=SOL, other=USDC),
+        trade("buy", 2.0, 50, 0, vol=198, tx="A", pool="P1", other=USDC),
         trade("sell", 1.0, 40, 0, vol=50, tx="B"),
     ]
     swaps = rc.group_swaps(recs)
@@ -102,3 +102,14 @@ def test_usd_fallback_never_mixes_with_quote_prices():
     swap = rc.Leg.parse({"attributes": {**trade("buy", 1.0, 100, 600)["attributes"], "price_to_in_currency_token": None}})
     assert swap.in_quote is False
     assert rc.reference(swap, [trade("buy", 1.0, 99, 590), trade("sell", 1.0, 98, 580)]) is None
+
+
+def test_parallel_split_adds_up_chain_counts_first_hop():
+    parallel = rc.group_swaps([trade("buy", 1.0, 50, 0, vol=4954, tx="P", pool="A"),
+                               trade("buy", 1.0, 50, 0, vol=5577, tx="P", pool="B")])[0]
+    assert parallel.volume_usd == pytest.approx(4954 + 5577)
+    assert parallel.ends == (SOL, TOKEN)
+    chain = rc.group_swaps([trade("sell", 1.0, 50, 0, vol=200, tx="C", pool="SOLUSDC", token=SOL, other=USDC),
+                            trade("buy", 1.0, 50, 0, vol=199, tx="C", pool="P1", other=USDC)])[0]
+    assert chain.volume_usd == 200  # SOL -> USDC -> token: only the SOL going in
+    assert chain.ends == (SOL, TOKEN)

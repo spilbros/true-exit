@@ -13,8 +13,9 @@ Cost of one leg, against that mid m and the leg's fill price p:
 Positive = the wallet paid more than the market price (fees, price impact, a sandwich);
 negative = it did better than the reference (the price moved its way in between).
 
-A routed swap (SOL -> USDC -> token) is one transaction with several legs; legs are scored
-one by one and grouped back by transaction. Its size is its largest leg, not the sum.
+A routed swap is one transaction with several legs; legs are scored one by one and grouped
+back by transaction. Its size is what went in: legs split across pools in parallel add up,
+a chain (SOL -> USDC -> token) counts only its first hop.
 """
 
 from __future__ import annotations
@@ -54,6 +55,15 @@ class Leg:
     price: float
     volume_usd: float
     in_quote: bool  # price is in the quote token (False: fell back to USD)
+
+    @property
+    def paid(self) -> str:
+        """The mint this leg took from the wallet's side."""
+        return self.other if self.side == "buy" else self.token
+
+    @property
+    def got(self) -> str:
+        return self.token if self.side == "buy" else self.other
 
     @staticmethod
     def parse(rec: dict) -> Leg | None:
@@ -135,7 +145,20 @@ class Swap:
 
     @property
     def volume_usd(self) -> float:
-        return max(s.leg.volume_usd for s in self.legs)
+        """What went in: the legs that pay with a token no other leg produced. A route split
+        across pools in parallel adds up; a chain (SOL -> USDC -> token) counts its first hop."""
+        made = {s.leg.got for s in self.legs}
+        entry = [s.leg.volume_usd for s in self.legs if s.leg.paid not in made]
+        return sum(entry) if entry else max(s.leg.volume_usd for s in self.legs)
+
+    @property
+    def ends(self) -> tuple[str, str]:
+        """(mint paid, mint received) for the whole transaction."""
+        made = {s.leg.got for s in self.legs}
+        spent = {s.leg.paid for s in self.legs}
+        paid = next((s.leg.paid for s in self.legs if s.leg.paid not in made), self.legs[0].leg.paid)
+        got = next((s.leg.got for s in self.legs if s.leg.got not in spent), self.legs[-1].leg.got)
+        return paid, got
 
     @property
     def scored(self) -> bool:
