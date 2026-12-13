@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 import httpx
 
 from app.clients.coingecko import CoinGeckoClient, NotTracked
-from app.clients.jupiter import JupiterClient
+from app.clients.jupiter import USDC_DECIMALS, JupiterClient, settle_mint
 from app.clients.solana_rpc import SolanaRPC
 from app.core import confidence, risk
 from app.core.pools import EXCLUDED_DEXES, QUOTE_MINTS
@@ -23,6 +23,8 @@ from app.schemas import (
     JupiterCheck,
     JupiterRoundTrip,
     JupiterOnly,
+    Verification,
+    VerifyRow,
     range_position,
     ReportMeta,
     Resolved,
@@ -234,6 +236,44 @@ async def _jupiter_only(cg: CoinGeckoClient, jup: JupiterClient, mint: str, usd:
     back = await jup.sell_quote_usd(mint, tokens, decimals) if tokens else None
     return JupiterOnly(on_bonding_curve=curve, usd=usd, buy_tokens=tokens, sell_usd=back,
                        round_trip_pct=loss_pct(usd, 1.0, back) if back else None)
+
+
+VERIFY_SIZES_USD = (100, 1_000, 5_000, 20_000)
+
+
+async def verify(
+    cg: CoinGeckoClient, jup: JupiterClient, mint: str, rpc: SolanaRPC | None = None
+) -> Verification | None:
+    """The accuracy check, live, for one token: sell several sizes through the pool model
+    and ask Jupiter for the same token amounts, the way scripts/accuracy.py does."""
+    started, now = time.monotonic(), datetime.now(timezone.utc)
+    t = await token_attrs(cg, mint)
+    price = _f(t.get("price_usd"))
+    decimals = int(t.get("decimals") or 0)
+    liq = await load_token_liquidity(cg, mint, price, rpc)
+    if not liq.pools:
+        return None
+    ref = price or liq.pools[0].spot_price_usd
+    pools = [b.pool for b in liq.pools]
+
+    async def row(usd: float) -> VerifyRow:
+        amount = usd / ref
+        split = optimal_split(pools, amount)
+        a = confidence.assess(liq.pools, split.amounts, split.output_usd, usd,
+                              has_market_price=price is not None, volume_24h_usd=liq.volume_24h_usd)
+        body, _ = await jup.quote(mint, settle_mint(mint), int(amount * 10**decimals))
+        quote = int(body["outAmount"]) / 10**USDC_DECIMALS if body else None
+        route = sorted({(s.get("swapInfo") or {}).get("label", "?") for s in (body or {}).get("routePlan") or []})
+        return VerifyRow(
+            size_usd=usd, tokens=amount, model_usd=split.output_usd, low_usd=a.low_usd, high_usd=a.high_usd,
+            confidence=a.confidence, jupiter_usd=quote, jupiter_route=route,
+            error_pct=(split.output_usd / quote - 1) * 100 if quote else None,
+            in_range=a.low_usd <= quote <= a.high_usd if quote else None,
+        )
+
+    rows = list(await asyncio.gather(*(row(u) for u in VERIFY_SIZES_USD)))
+    return Verification(mint=mint, symbol=t.get("symbol") or "?", price_usd=ref,
+                        checked_at=now.isoformat(timespec="seconds"), rows=rows, meta=_meta(cg, jup, started, now))
 
 
 async def sell_quote(

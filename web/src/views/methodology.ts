@@ -99,6 +99,7 @@ function renderAccuracy(box: HTMLElement, a: Accuracy): void {
       ${a.counts.tokens} Solana tokens from CoinGecko's top-volume and trending pools, taken in turn from pools under $50K, $50K–500K and over $500K of liquidity, each sold at
       ${a.method.sizes_usd.map(sizeLabel).join(", ")}: ${a.counts.sells} sells.
       For each one we compare what our model says you'd get with Jupiter's live quote for the same amount, taken seconds later.
+      The same test runs live on any token: open a token and press <em>Verify against Jupiter</em>.
     </p>
     <dl class="mt-8 grid grid-cols-2 gap-px overflow-hidden rounded-[var(--radius-panel)] border border-rule bg-rule lg:grid-cols-4">
       ${stat("Jupiter inside our range", pct(o.in_range_pct!, 0), o.median_range_width_pct != null ? `of sells; median range ${pct(o.median_range_width_pct, 1)} wide` : "of sells")}

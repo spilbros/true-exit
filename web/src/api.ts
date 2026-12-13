@@ -176,6 +176,26 @@ export interface TradeCheckReport {
   checks: Record<string, CheckStatus>;
   meta: ReportMeta;
 }
+export interface VerifyRow {
+  size_usd: number;
+  tokens: number;
+  model_usd: number;
+  low_usd: number;
+  high_usd: number;
+  confidence: Confidence;
+  jupiter_usd: number | null;
+  jupiter_route: string[];
+  error_pct: number | null;
+  in_range: boolean | null;
+}
+export interface Verification {
+  mint: string;
+  symbol: string;
+  price_usd: number;
+  checked_at: string;
+  rows: VerifyRow[];
+  meta: ReportMeta;
+}
 export interface SellQuote {
   mint: string;
   amount: number;
@@ -371,6 +391,8 @@ export const api = {
   portfolio: (wallet: string) => get<PortfolioReport>(`/api/portfolio/${encodeURIComponent(wallet)}`),
   check: (mint: string, usd: number, signal?: AbortSignal) =>
     get<TradeCheckReport>(`/api/token/${encodeURIComponent(mint)}/check?usd=${usd}`, signal),
+  verify: (mint: string, signal?: AbortSignal) =>
+    get<Verification>(`/api/token/${encodeURIComponent(mint)}/verify`, signal),
   sell: (mint: string, amount: number, signal?: AbortSignal) =>
     get<SellQuote>(`/api/token/${encodeURIComponent(mint)}/sell?amount=${amount}`, signal),
 };

@@ -50,7 +50,7 @@ Edge cases are run through the product's own wallet-row code with a $1,000 posit
 
 Median range width is 3.5%. Earlier on 13 Dec the median error dropped from 0.30% to 0.07% after charging pools paired with another token (PUMP, WBTC, …) for the second swap into SOL/USDC: Jupiter's own buy/sell spread on those tokens was 0.62% against 0.30% of first-pool fees. On 10 Dec, before on-chain reads, it was 0.52%: CoinGecko's pool snapshots valued SOL up to 3.7% too high, and concentrated pools were guessed from their balances with default fees. Reading Raydium (AMM v4, CPMM) and PumpSwap vaults fixed the first; reading Orca Whirlpool and Raydium CLMM active liquidity and fees fixed the second (concentrated pools: 0.84% -> 0.24%). For MAX, x·y=k on the Raydium vaults gives 43.4437 SOL, the same as Jupiter's quote to the last digit.
 
-Breakdown by pool type and confidence, the largest misses, and every row: [methodology page](https://trueexit.bucovskij.xyz/methodology), raw data in [`backend/app/accuracy/latest.json`](backend/app/accuracy/latest.json).
+The same check runs live on any token page (*Verify against Jupiter*, `GET /api/token/{mint}/verify`): $100, $1K, $5K and $20K through the model next to Jupiter's quote for the same tokens, with Jupiter's route. Breakdown by pool type and confidence, the largest misses, and every row: [methodology page](https://trueexit.bucovskij.xyz/methodology), raw data in [`backend/app/accuracy/latest.json`](backend/app/accuracy/latest.json).
 
 ## How CoinGecko API is used
 

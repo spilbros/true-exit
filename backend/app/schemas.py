@@ -237,6 +237,29 @@ class SellQuote(BaseModel):
     meta: ReportMeta
 
 
+class VerifyRow(BaseModel):
+    """One sell size: our raw pool model against Jupiter's quote for the same tokens."""
+    size_usd: float  # at the reference price
+    tokens: float
+    model_usd: float  # the pool model before any Jupiter adjustment: what is being checked
+    low_usd: float
+    high_usd: float
+    confidence: Confidence
+    jupiter_usd: float | None
+    jupiter_route: list[str]  # DEXes on Jupiter's route
+    error_pct: float | None  # model / Jupiter - 1
+    in_range: bool | None
+
+
+class Verification(BaseModel):
+    mint: str
+    symbol: str
+    price_usd: float
+    checked_at: str
+    rows: list[VerifyRow]
+    meta: ReportMeta
+
+
 class Resolved(BaseModel):
     address: str  # for a pool: the token it trades
     kind: Literal["token", "wallet", "program"]

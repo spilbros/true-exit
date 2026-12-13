@@ -1,6 +1,6 @@
-import { ApiError, api, type PoolView, type TradeCheckReport } from "../api";
+import { ApiError, api, type PoolView, type TradeCheckReport, type Verification } from "../api";
 import { SizeChart, interpolate } from "../chart";
-import { cents, esc, lossText, parseAmount, pct, price, sev, short, validAmount, tokens, usd } from "../format";
+import { cents, esc, lossText, parseAmount, pct, price, sev, short, signedPct, validAmount, tokens, usd } from "../format";
 import type { Cleanup } from "../main";
 import { checkGrid, confidenceChip, errorBox, retryable, flagList, gapText, jupiterSwapUrl, metaLine, poolTable, priceSource, rangeChip, rangeText, safePref, skeleton, type SafeBudget, budgetToggle, exitFeePct, feeDominated, limitValue, USDC } from "../ui";
 
@@ -77,6 +77,23 @@ export function renderToken(view: HTMLElement, mint: string): Cleanup {
         // The curve is the pool model; the headline may be Jupiter's, so the dot sits on the curve.
         chart.setMarker(r.check.usd, interpolate(roundTrip, r.check.usd));
       }
+      const verifyBtn = body.querySelector<HTMLButtonElement>("[data-verify-run]");
+      const verifyOut = body.querySelector<HTMLElement>("[data-verify-out]");
+      verifyBtn?.addEventListener("click", async () => {
+        verifyBtn.setAttribute("aria-busy", "true");
+        verifyBtn.disabled = true;
+        verifyBtn.textContent = "Asking Jupiter…";
+        try {
+          verifyOut!.innerHTML = verifyTable(await api.verify(mint));
+          verifyBtn.textContent = "Run again";
+        } catch (e) {
+          verifyOut!.innerHTML = `<p class="text-sm loss" role="alert">${esc(e instanceof ApiError ? e.message : "The check didn't finish. Try again.")}</p>`;
+          verifyBtn.textContent = "Verify against Jupiter";
+        } finally {
+          verifyBtn.removeAttribute("aria-busy");
+          verifyBtn.disabled = false;
+        }
+      });
     } catch (e) {
       if ((e as Error).name === "AbortError") return;
       body.innerHTML = errorBox(e instanceof ApiError ? e.message : "Something went wrong checking this token.", retryable(e) ? "Try again" : null);
@@ -279,9 +296,44 @@ function result(r: TradeCheckReport): string {
     <div class="min-w-0"><h2 class="label mb-3">Pools your exit would use</h2>${poolTable(r.pools, "Takes")}</div>
   </section>
 
+  <section class="mt-14" aria-labelledby="verify-title" data-verify>
+    <h2 id="verify-title" class="label">Is this accurate?</h2>
+    <p class="mt-2 max-w-2xl text-sm text-muted">Check it yourself, right now: we sell $100, $1K, $5K and $20K of ${esc(r.token.symbol)} through our pool model and ask Jupiter for a live quote on the same number of tokens. This is the test behind our <a class="link" href="/methodology" data-nav>published accuracy</a>, run on this token.</p>
+    <button type="button" class="btn btn-ghost mt-4 px-4 py-2 text-sm" data-verify-run>Verify against Jupiter</button>
+    <div class="mt-4" data-verify-out aria-live="polite"></div>
+  </section>
+
   <p class="mt-12 text-xs text-faint">
     Generated ${new Date(r.meta.generated_at).toLocaleString()} · ${metaLine(r.meta)}
   </p>`;
+}
+
+/** The accuracy check for one token, live: our model next to Jupiter at four sizes. */
+function verifyTable(v: Verification): string {
+  const scored = v.rows.filter((x) => x.in_range != null);
+  const inside = scored.filter((x) => x.in_range).length;
+  const worst = scored.reduce((m, x) => Math.max(m, Math.abs(x.error_pct ?? 0)), 0);
+  const rows = v.rows
+    .map((x) => `<tr class="border-b border-rule">
+      <th scope="row" class="num py-2.5 pr-4 text-left font-normal text-ink-2">${usd(x.size_usd, { compact: true })}</th>
+      <td class="num py-2.5 pr-4 text-right text-ink">${cents(x.model_usd)}</td>
+      <td class="num whitespace-nowrap py-2.5 pr-4 text-right text-muted">${cents(x.low_usd)}–${cents(x.high_usd)}</td>
+      <td class="num py-2.5 pr-4 text-right text-ink">${x.jupiter_usd != null ? cents(x.jupiter_usd) : `<span class="text-faint">no route</span>`}</td>
+      <td class="num whitespace-nowrap py-2.5 pr-4 text-right ${x.in_range === false ? "loss" : "text-ink-2"}">${x.error_pct == null ? "—" : Math.abs(x.error_pct) < 0.005 ? "0.00%" : signedPct(x.error_pct, 2)}${x.in_range === false ? " ✕" : x.in_range ? " ✓" : ""}</td>
+      <td class="hidden py-2.5 text-xs text-faint md:table-cell">${esc(x.jupiter_route.join(", "))}</td>
+    </tr>`)
+    .join("");
+  return `<p class="text-ink">${scored.length ? `Jupiter's quote fell inside our range on <span class="num">${inside} of ${scored.length}</span> sizes; the largest gap was <span class="num">${pct(worst, 2)}</span>.` : "Jupiter returned no quote for these sizes."}</p>
+    <div class="mt-3 overflow-x-auto"><table class="w-full min-w-[34rem] text-sm">
+      <thead><tr class="border-b border-rule-2 text-left">
+        <th scope="col" class="label py-2 pr-4 font-normal">Sell</th>
+        <th scope="col" class="label py-2 pr-4 text-right font-normal">Our model</th>
+        <th scope="col" class="label py-2 pr-4 text-right font-normal">Our range</th>
+        <th scope="col" class="label py-2 pr-4 text-right font-normal">Jupiter</th>
+        <th scope="col" class="label py-2 pr-4 text-right font-normal" title="Our model / Jupiter − 1. Positive: we said more than Jupiter pays.">Gap</th>
+        <th scope="col" class="label hidden py-2 font-normal md:table-cell">Jupiter's route</th>
+      </tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="mt-2 text-xs text-faint">Checked ${new Date(v.checked_at).toLocaleTimeString()} at ${price(v.price_usd)} per ${esc(v.symbol)}. "Our model" is the pool model alone, before the product swaps in Jupiter's figure when it is lower. ✓ Jupiter inside our range, ✕ outside. ${metaLine(v.meta)}</p>`;
 }
 
 type Limit = { max_loss_pct: number; sell_usd: number };

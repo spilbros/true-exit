@@ -22,7 +22,7 @@ from app.clients.coingecko import CoinGeckoClient
 from app.clients.jupiter import JupiterClient
 from app.clients.solana_rpc import SolanaRPC
 from app.config import coingecko_api_key, data_dir, examples_refresh_hours, public_base_url, solana_rpc_url
-from app.schemas import Examples, PortfolioReport, Resolved, SearchResults, SellQuote, TradeCheckReport
+from app.schemas import Examples, PortfolioReport, Resolved, SearchResults, SellQuote, TradeCheckReport, Verification
 from app.services import demo_finder
 from app.services.buy import BuyError, build_buy, confirm
 from app.services.sell import build_sell, sell_setup
@@ -174,6 +174,16 @@ async def token_sell(
     if quote is None:
         raise HTTPException(404, "No pool can buy this token for SOL or stablecoins.")
     return quote
+
+
+@app.get("/api/token/{mint}/verify", response_model=Verification)
+async def token_verify(mint: str = Path(description="Token mint address")) -> Verification:
+    """Our pool model against Jupiter's live quote for $100-$20K sells of this token."""
+    _check_address(mint)
+    v = await _run(f"verify {mint}", token_service.verify, mint)
+    if v is None:
+        raise HTTPException(404, "No pool can buy this token for SOL or stablecoins, so there is nothing to verify.")
+    return v
 
 
 @app.get("/api/portfolio/{wallet}", response_model=PortfolioReport)
