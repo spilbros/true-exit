@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import copy
 import hashlib
 import math
 import struct
@@ -446,6 +447,13 @@ class SolanaRPC:
             r.raise_for_status()
             return r.json().get("result")
         return None
+
+    def uncached(self) -> SolanaRPC:
+        """The same client, reading everything fresh (the live accuracy check compares a
+        pool's state with a Jupiter quote taken the same second)."""
+        clone = copy.copy(self)
+        clone._cache = None
+        return clone
 
     async def _cached(self, key: str, ttl: float, fetch):
         if self._cache is not None:

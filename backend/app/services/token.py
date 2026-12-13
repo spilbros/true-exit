@@ -250,7 +250,8 @@ async def verify(
     t = await token_attrs(cg, mint)
     price = _f(t.get("price_usd"))
     decimals = int(t.get("decimals") or 0)
-    liq = await load_token_liquidity(cg, mint, price, rpc)
+    # Pools read fresh, not from the 15-second cache: Jupiter quotes right after.
+    liq = await load_token_liquidity(cg, mint, price, rpc.uncached() if rpc else None)
     if not liq.pools:
         return None
     ref = price or liq.pools[0].spot_price_usd
