@@ -305,8 +305,11 @@ def _onchain_book(b: BuiltPool, r, token_is_base: bool) -> BuiltPool:
 
 def clmm_segments(r, down: bool) -> list[tuple[float, float, float]]:
     """(L, sqrt price from, sqrt price to) ranges walking from the current price down (a
-    seller of the base) or up, crossing initialized ticks, to the edge of the fetched
-    tick arrays. Crossing a tick downward removes its liquidity_net, upward adds it."""
+    seller of the base) or up, crossing initialized ticks. Crossing a tick downward
+    removes its liquidity_net, upward adds it. Past the fetched tick arrays the walk goes
+    on with the liquidity at their edge, to a 60% move (the caller caps the payout at the
+    vault): pools with a fine tick spacing (1 tick = 0.01%) would otherwise end within a
+    few percent of the price (BIRB, 13 Dec 2026: $7K of a $6M pool)."""
     lo, hi = r.tick_range
     liq, s, cur = float(r.liquidity), r.sqrt_price, r.tick_current
     sqrt_at = lambda t: 1.0001 ** (t / 2)
@@ -321,12 +324,14 @@ def clmm_segments(r, down: bool) -> list[tuple[float, float, float]]:
             out.append((liq, s, s_t))
             liq, s = liq - net, s_t
         out.append((liq, s, sqrt_at(lo)))
+        out.append((liq, sqrt_at(lo), min(sqrt_at(lo), r.sqrt_price * math.sqrt(0.4))))
     else:
         for t, net in sorted((t, n) for t, n in ticks if cur < t <= hi):
             s_t = sqrt_at(t)
             out.append((liq, s, s_t))
             liq, s = liq + net, s_t
         out.append((liq, s, sqrt_at(hi)))
+        out.append((liq, sqrt_at(hi), max(sqrt_at(hi), r.sqrt_price * math.sqrt(2.5))))
     return [seg for seg in out if seg[0] > 0 and seg[1] != seg[2]]
 
 
@@ -356,20 +361,25 @@ def _onchain_ticks(b: BuiltPool, r, token_is_base: bool) -> BuiltPool:
     if pool.quote_reserve <= 0:
         return replace(b, pool=replace(b.pool, fee=fee), fee_source="on-chain")
     # The curve can't pay out more than the vault holds (ticks we misread, or the edge of the range).
-    if pool.quote_reserve > quote:
-        pool = _capped_book(pool, quote)
+    if pool.quote_reserve > quote or pool.token_cap > tok:
+        pool = _capped_book(pool, quote, tok)
     return replace(b, pool=pool, fee_source="on-chain", onchain=True)
 
 
-def _capped_book(pool: Pool, cap: float) -> Pool:
-    bids, left = [], cap
-    for p, q in pool.bids:
+def _capped_levels(levels, cap: float) -> list[tuple[float, float]]:
+    out, left = [], cap
+    for p, q in levels:
         if left <= 0:
             break
-        bids.append((p, min(q, left)))
+        out.append((p, min(q, left)))
         left -= q
-    return book_pool(pool.address, pool.dex, bids, list(pool.asks), pool.quote_reserve / pool.token_reserve,
-                     pool.quote_price_usd, pool.fee, pool.tvl_usd)
+    return out
+
+
+def _capped_book(pool: Pool, quote_cap: float, token_cap: float) -> Pool:
+    """No more quote to sellers, or tokens to buyers, than the vaults hold."""
+    return book_pool(pool.address, pool.dex, _capped_levels(pool.bids, quote_cap), _capped_levels(pool.asks, token_cap),
+                     pool.quote_reserve / pool.token_reserve, pool.quote_price_usd, pool.fee, pool.tvl_usd)
 
 
 def _onchain_concentrated(b: BuiltPool, tok: float, quote: float, v_tok: float, v_quote: float,
@@ -435,6 +445,10 @@ def cap_by_via_depth(pools: list[BuiltPool]) -> list[BuiltPool]:
     return out
 
 
+MIN_REFERENCE_POOL_USD = 200.0  # a pool that can pay a seller less than this sets no price
+MIN_REFERENCE_SHARE = 0.25  # share of all sellable liquidity the on-chain pools must hold
+
+
 def onchain_price_usd(pools: list[BuiltPool]) -> float | None:
     """Spot price across pools read on-chain, weighted by what each can pay a seller,
     or None if there are none."""
@@ -447,10 +461,18 @@ def onchain_price_usd(pools: list[BuiltPool]) -> float | None:
     # SOL/USDC/USDT (RBLX, 13 Dec 2026: a $14K two-hop pool 4.6% above moved it +0.65%).
     # An unvetted pair token's price is CoinGecko's snapshot, never fresh: such pools
     # don't set it at all (SC, 13 Dec 2026: the only pool read on-chain, +3.9%).
-    onchain = [b for b in pools if b.onchain and b.spot_price_usd > 0 and b.via in EXIT_MINTS]
+    sellable = lambda b: 2 * min(b.pool.quote_reserve, b.pool.quote_cap) * b.pool.quote_price_usd
+    onchain = [b for b in pools if b.onchain and b.spot_price_usd > 0 and b.via in EXIT_MINTS
+               and sellable(b) >= MIN_REFERENCE_POOL_USD]
     onchain = [b for b in onchain if not b.two_hop] or onchain
-    live = [(b.spot_price_usd, 2 * min(b.pool.quote_reserve, b.pool.quote_cap) * b.pool.quote_price_usd)
-            for b in onchain]
+    # A few dollars read on-chain don't outvote the rest: when the pools we read hold under
+    # a quarter of what the token's pools can pay, CoinGecko's price stays the reference
+    # (LOOK, 13 Dec 2026: an emptied DLMM pool 2.3x above the market became the price,
+    # and every real pool was then dropped as dead).
+    everything = sum(sellable(b) for b in pools if b.pool.token_reserve > 0)
+    if not onchain or sum(sellable(b) for b in onchain) < MIN_REFERENCE_SHARE * everything:
+        return None
+    live = [(b.spot_price_usd, sellable(b)) for b in onchain]
     total = sum(w for _, w in live)
     return sum(p * w for p, w in live) / total if total > 0 else None
 

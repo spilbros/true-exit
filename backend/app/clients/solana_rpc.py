@@ -121,7 +121,7 @@ def parse_dlmm_bins(arrays: list[bytes], active_id: int, bin_step: int, base_dec
 
 
 TICKS_PER_ARRAY = {ORCA_WHIRLPOOL: 88, RAYDIUM_CLMM: 60}
-CLMM_MAX_ARRAYS_EACH_SIDE = 6
+CLMM_MAX_ARRAYS_EACH_SIDE = 10
 TICKS_60_PCT = 9163  # ln(1 / 0.4) / ln(1.0001): a 60% price fall, or 2.5x up
 
 

@@ -114,10 +114,10 @@ def test_onchain_reserves_replace_the_snapshot_and_set_the_price():
     # CoinGecko's snapshot prices the token 4% above the live pool (the MAX case).
     snap = built("ray", "raydium", 1_000_000, 1.04, False)
     clmm = built("orca", "orca", 500_000, 0.52, True)
-    live = {"ray": Reserves(SOL, MINT, 1.0, 1_000_000, 0.0025, RAYDIUM_AMM_V4)}  # SOL is base here
+    live = {"ray": Reserves(SOL, MINT, 10.0, 10_000_000, 0.0025, RAYDIUM_AMM_V4)}  # SOL is base here
     pools = with_onchain_reserves([snap, clmm], live, MINT)
     ray = pools[0]
-    assert ray.onchain and ray.pool.token_reserve == 1_000_000 and ray.pool.quote_reserve == 1.0
+    assert ray.onchain and ray.pool.token_reserve == 10_000_000 and ray.pool.quote_reserve == 10.0
     assert ray.pool.fee == 0.0025 and ray.fee_source == "on-chain"
     assert not pools[1].onchain
     price = onchain_price_usd(pools)
@@ -201,3 +201,11 @@ def test_one_sided_concentrated_pool_barely_moves_the_reference_price():
     clmm = replace(BuiltPool(clmm_pool, "on-chain", SOL), onchain=True)
     price = onchain_price_usd([pump, clmm])
     assert abs(price / pump.spot_price_usd - 1) < 0.001
+
+
+def test_a_near_empty_onchain_pool_does_not_set_the_price():
+    # LOOK, 13 Dec 2026: an emptied DLMM pool 2.3x above the market, next to real pools
+    # CoinGecko reads, must not become the reference.
+    empty = replace(built("dlmm", "meteora", 1_000, 0.0001 * 2.3), onchain=True)
+    real = built("damm", "meteora", 1_000_000, 50.0)
+    assert onchain_price_usd([empty, real]) is None
