@@ -58,6 +58,23 @@ The same check runs live on any token page (*Verify against Jupiter*, `GET /api/
 
 **Live checks.** The run above is fixed in time; the product also keeps score continuously. Every model-vs-Jupiter comparison a real request already makes (wallet positions, the sell slider, token round trips, the *Verify against Jupiter* button) is stored in SQLite, one per token, size band and hour, and scored the same way: the raw model before any Jupiter adjustment. `GET /api/accuracy/live?window=24h|7d|all` returns the share inside our range and the median / p90 absolute error; the homepage and the "Live checks" section of `/methodology` show it, with no percentage until there are 10 checks ([`backend/app/services/live_accuracy.py`](backend/app/services/live_accuracy.py)).
 
+## Use TrueExit from your own app
+
+One public endpoint answers the question the site is built around: how big a buy can you still get back out of?
+
+```bash
+curl "https://trueexit.bucovskij.xyz/api/v1/maxsafe/6d9fD5SxvN4DAG4SHQD8pebm8TM6XeSbYezPDjdapump?budget=3"
+```
+
+```json
+{"mint": "6d9f…pump", "symbol": "PINO", "budget_pct": 3.0, "max_safe_usd": 517.48,
+ "round_trip_pct": 3.98, "jupiter_round_trip_pct": 3.98, "jupiter_vs_range": "below",
+ "within_budget": false, "confidence": "low",
+ "report_url": "https://trueexit.bucovskij.xyz/token/6d9f…pump?usd=517", "meta": {"sources": [ … ]}}
+```
+
+`budget` is the loss allowed for buying and selling back, in percent: 1, 3 or 5. `max_safe_usd` comes from our pool curve; the same size is then re-checked against Jupiter's live round trip, and `round_trip_pct` takes Jupiter's figure when it is more cautious, so `within_budget` says whether it still fits. `max_safe_usd` is null with a `reason` when there are no pools or even $10 costs more than the budget. Any origin may call it (CORS `*`); 30 requests a minute per client. Every answer carries its evidence trail in `meta.sources`.
+
 ## How CoinGecko API is used
 
 CoinGecko's onchain (GeckoTerminal) data is the input to the exit model: without pool balances there is nothing to compute. All calls go through one async client ([`backend/app/clients/coingecko.py`](backend/app/clients/coingecko.py)) with a SQLite TTL cache and a per-request call counter, reported in every API response's `meta`.

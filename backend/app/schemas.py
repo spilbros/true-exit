@@ -304,6 +304,26 @@ class Verification(BaseModel):
     meta: ReportMeta
 
 
+class MaxSafeAnswer(BaseModel):
+    """Public API: the largest buy you can still get back out of within a loss budget."""
+
+    mint: str
+    symbol: str
+    budget_pct: float  # loss budget for the round trip (buy, then sell back), in percent
+    max_safe_usd: float | None  # None: see `reason`
+    reason: str | None = None
+    round_trip_pct: float | None = None  # our figure at that size (Jupiter's when it is more cautious)
+    jupiter_round_trip_pct: float | None = None  # Jupiter's live quotes, same round trip
+    jupiter_vs_range: RangePosition | None = None
+    # The size comes from our curve; the round trip above is re-checked at that size and takes
+    # Jupiter's figure when it is more cautious, so it can land just over the budget.
+    within_budget: bool | None = None
+    confidence: Confidence | None = None
+    report_url: str
+    generated_at: str
+    meta: ReportMeta
+
+
 class Resolved(BaseModel):
     address: str  # for a pool: the token it trades
     kind: Literal["token", "wallet", "program"]

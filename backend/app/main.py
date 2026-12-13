@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import time
+from collections import deque
 import json
 import logging
 import os
@@ -23,9 +25,10 @@ from app.clients.jupiter import JupiterClient
 from app.clients.solana_rpc import SolanaRPC
 from app.config import coingecko_api_key, data_dir, examples_refresh_hours, public_base_url, solana_rpc_url
 from app.schemas import (
-    Examples, PortfolioReport, ReportMeta, Resolved, SearchResults, SellQuote, Source, TradeCheckReport, Verification,
+    Examples, MaxSafeAnswer, PortfolioReport, ReportMeta, Resolved, SearchResults, SellQuote, Source, TradeCheckReport, Verification,
 )
 from app.services import demo_finder
+from app.services import public_api
 from app.services.buy import BuyError, build_buy, confirm
 from app.services.sell import build_sell, sell_setup
 from app.services import search as search_service
@@ -273,6 +276,67 @@ def accuracy_live(window: str = Query("24h", description="24h, 7d or all")) -> d
     if window not in LIVE_WINDOWS:
         raise HTTPException(422, "window must be 24h, 7d or all")
     return state["live"].summary(window)
+
+
+# --- Public API (/api/v1): for other apps, any origin, rate-limited per client ------
+PUBLIC_PREFIX = "/api/v1/"
+PUBLIC_LIMIT = 30  # requests per client IP per PUBLIC_WINDOW_S
+PUBLIC_WINDOW_S = 60.0
+_public_hits: dict[str, deque] = {}
+PUBLIC_CORS = {"Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, OPTIONS",
+               "Access-Control-Allow-Headers": "Content-Type"}
+
+
+def _client_ip(request: Request) -> str:
+    """The caller's IP behind Cloudflare, Caddy and nginx: Cloudflare's CF-Connecting-IP when
+    present (X-Forwarded-For would start with a Cloudflare edge), else the first forwarded hop."""
+    cf = request.headers.get("cf-connecting-ip", "").strip()
+    fwd = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+    return cf or fwd or (request.client.host if request.client else "unknown")
+
+
+def public_rate_ok(ip: str, now: float | None = None) -> tuple[bool, int]:
+    """Sliding window per IP: (allowed, seconds until the next slot frees up)."""
+    now = time.monotonic() if now is None else now
+    hits = _public_hits.setdefault(ip, deque())
+    while hits and now - hits[0] >= PUBLIC_WINDOW_S:
+        hits.popleft()
+    if len(hits) >= PUBLIC_LIMIT:
+        return False, max(1, int(PUBLIC_WINDOW_S - (now - hits[0])) + 1)
+    hits.append(now)
+    if len(_public_hits) > 10_000:  # forget idle clients
+        for k in [k for k, v in _public_hits.items() if not v or now - v[-1] >= PUBLIC_WINDOW_S]:
+            del _public_hits[k]
+    return True, 0
+
+
+@app.middleware("http")
+async def public_api_guard(request: Request, call_next):
+    if not request.url.path.startswith(PUBLIC_PREFIX):
+        return await call_next(request)
+    if request.method == "OPTIONS":
+        return Response(status_code=204, headers=PUBLIC_CORS)
+    ok, retry = public_rate_ok(_client_ip(request))
+    if not ok:
+        return JSONResponse({"detail": f"Rate limit: {PUBLIC_LIMIT} requests a minute. Try again in {retry} s."},
+                            status_code=429, headers={**PUBLIC_CORS, "Retry-After": str(retry)})
+    response = await call_next(request)
+    response.headers.update(PUBLIC_CORS)
+    return response
+
+
+@app.get("/api/v1/maxsafe/{mint}", response_model=MaxSafeAnswer)
+async def v1_max_safe(
+    request: Request,
+    mint: str = Path(description="Token mint address"),
+    budget: float = Query(3.0, description="Loss budget for buying and selling back, in percent: 1, 3 or 5"),
+) -> MaxSafeAnswer:
+    """The largest buy you can still get back out of losing at most `budget`% in total (price
+    impact and fees, at today's liquidity), checked against Jupiter's live round trip."""
+    _check_address(mint)
+    if budget not in public_api.BUDGETS_PCT:
+        raise HTTPException(422, "budget must be 1, 3 or 5")
+    return await _run(f"v1 maxsafe {mint}", public_api.max_safe, mint, budget, _base_url(request))
 
 
 # --- Solana Actions (Blink): "Check before you buy" ------------------------------
