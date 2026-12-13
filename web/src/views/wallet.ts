@@ -342,9 +342,7 @@ function detail(h: Holding, r: PortfolioReport): string {
       </div>
       ${h.status === "analysed" && !h.likely_spam ? `<div data-plan="${esc(h.mint)}">${planFor(h, safePref.get())}</div>` : ""}
       <div>
-        <h3 class="label">Full exit: our estimate vs Jupiter</h3>
-        <p class="mt-2 text-sm"><span class="num text-ink">${usd(h.receive_usd)}</span> <span class="text-muted">(${rangeText(h.receive_low_usd, h.receive_high_usd, h.receive_usd)})</span> ${confidenceChip(e.confidence, e.confidence_reasons)}</p>
-        <p class="mt-1 text-sm">Jupiter: ${jupiterLine(h.jupiter)}</p>
+        ${fullExit(h)}
       </div>
       <div><h3 class="label mb-3">Risk flags</h3>${flagList(h.flags)}</div>
       ${sourcesLine(r.meta.sources, ["market", "risk", "quote"], [h.mint, ...e.pools.map((p) => p.address)], "")}
@@ -467,10 +465,37 @@ function rangeSummary(hs: Holding[]): string {
   return out;
 }
 
+/** The figure shown is Jupiter's own quote: it paid less than our pool model, so it replaced it. */
+function showsJupiter(receiveUsd: number, j: Holding["jupiter"]): boolean {
+  return j?.quote_usd != null && Math.abs(receiveUsd - j.quote_usd) < 0.005 && Math.abs(j.model_usd - j.quote_usd) >= 0.005;
+}
+
+/** "Our model $Y, +X% above Jupiter": the raw pool model next to Jupiter's figure. */
+function modelVsJupiter(j: NonNullable<Holding["jupiter"]>): string {
+  return `our pool model <span class="num text-ink-2">${usd(j.model_usd)}</span>
+    <span class="chip ${j.flagged ? "chip-loss" : "chip-neutral"}" title="Our pool model, before we switch to Jupiter's lower figure, against Jupiter's live quote for the same amount.">${signedPct(j.diff_pct)} vs Jupiter</span>`;
+}
+
+function fullExit(h: Holding): string {
+  const e = h.exit!;
+  const j = h.jupiter;
+  const range = `<span class="text-muted">(${rangeText(h.receive_low_usd, h.receive_high_usd, h.receive_usd)})</span> ${confidenceChip(e.confidence, e.confidence_reasons)}`;
+  if (j && showsJupiter(h.receive_usd, j)) {
+    return `<h3 class="label">Full exit: Jupiter vs our model</h3>
+      <p class="mt-2 text-sm"><span class="num text-ink">${usd(h.receive_usd)}</span> ${range}</p>
+      <p class="mt-1 text-sm text-muted">Jupiter's live quote. It pays less than ${modelVsJupiter(j)}, so we show Jupiter's figure, the more cautious one.</p>`;
+  }
+  return `<h3 class="label">Full exit: our estimate vs Jupiter</h3>
+    <p class="mt-2 text-sm"><span class="num text-ink">${usd(h.receive_usd)}</span> ${range}</p>
+    <p class="mt-1 text-sm">Jupiter: ${jupiterLine(j)}</p>`;
+}
+
 function quoteLine(q: Pick<SellQuote, "receive_usd" | "jupiter">): string {
   const j = q.jupiter;
   const model = `Our estimate <span class="num text-ink">${usd(q.receive_usd)}</span>`;
   if (!j || j.quote_usd == null) return `${model} · <span class="chip chip-loss">no route on Jupiter</span>`;
+  if (showsJupiter(q.receive_usd, j))
+    return `Jupiter quote <span class="num text-ink">${usd(j.quote_usd)}</span>, shown because it pays less than ${modelVsJupiter(j)}`;
   return `${model} · Jupiter quote <span class="num text-ink">${usd(j.quote_usd)}</span>
     <span class="chip ${j.flagged ? "chip-loss" : "chip-neutral"}" title="Our pool model against Jupiter's quote, before any adjustment.">model ${signedPct(j.diff_pct)}</span> ${rangeChip(j.vs_range)}`;
 }
