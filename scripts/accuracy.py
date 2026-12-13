@@ -533,9 +533,10 @@ async def run(n_tokens: int, offset: int, out: Path, edges_only: bool = False,
 
 # Said next to the published numbers: what, if anything, was tuned on overlapping data.
 TUNING_NOTE = (
-    "Nothing was tuned on this run. The error bands were set on a separate run (11 Dec 2026); the 0.3% "
-    "second-swap fee was measured on the 11 Dec published run, which shares 27 of these 84 tokens. "
-    "On the 57 tokens it doesn't share: 98% inside the range, median error 0.06%."
+    "Nothing was tuned on this run. The error bands were set on 11 Dec 2026. The model changes of 13 Dec "
+    "(concentrated pools read tick by tick and bin by bin, the reference-price rules) came from the misses of a "
+    "separate 98-token run; this run shares 1 of its 82 tokens. On those 98 tokens, old and new model measured "
+    "at the same moment: 97% -> 99% inside the range, median error 0.16% -> 0.11%, concentrated pools 94% -> 99%."
 )
 PUBLISH_PATH = ROOT / "backend" / "app" / "accuracy" / "latest.json"
 HIST_EDGES = [-10, -5, -3, -2, -1, -0.5, 0, 0.5, 1, 2, 3, 5, 10]  # % bins for model / Jupiter - 1

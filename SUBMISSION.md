@@ -58,7 +58,7 @@ What we missed:
 - Megafilter sorted by reserve returns raydium-clmm pools reporting billions in reserve (e.g. "USDC / USDC" at $4B); a sanity cap or flag would help.
 
 ## Anything else
-- Methodology and accuracy (formulas, sources, limits, every scored sell): https://trueexit.bucovskij.xyz/methodology — 97% of sells inside our range, median error 0.07% vs Jupiter on a run nothing was tuned on; pre-trade round trips 89% inside; majors and edge cases measured separately.
+- Methodology and accuracy (formulas, sources, limits, every scored sell): https://trueexit.bucovskij.xyz/methodology — 98% of sells inside our range, median error 0.03% vs Jupiter on a run nothing was tuned on (82 fresh tokens, 13 Dec); pre-trade round trips 90% inside; majors and edge cases measured separately.
 - Blink: https://trueexit.bucovskij.xyz/blink/NV2RYH954cTJ3ckFUpvfqaQXU4ARqqDH3562nFSpump
 - Example wallet: https://trueexit.bucovskij.xyz/wallet/46pEMbcvhaDhGfCrffh8aCxgHpFvfbR3QTH8CickEC9q
 - Not financial advice. TrueExit never holds keys or trades on anyone's behalf; blink buys and sells are signed in the user's own wallet.
