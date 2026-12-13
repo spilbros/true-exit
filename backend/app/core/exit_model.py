@@ -15,7 +15,9 @@ a fixed price, exactly how the pool fills a swap.
 from __future__ import annotations
 
 import math
+from bisect import bisect_right
 from dataclasses import dataclass, replace
+from functools import lru_cache
 
 
 @dataclass(frozen=True)
@@ -125,16 +127,54 @@ def scaled(pool: Pool, k: float) -> Pool:
                    bids=tuple((p, q * k) for p, q in pool.bids), asks=tuple((p, t * k) for p, t in pool.asks))
 
 
+@lru_cache(maxsize=512)
+def _book_index(bids: tuple[tuple[float, float], ...]) -> tuple[list[float], list[float], list[float]]:
+    """Negated prices (ascending, for bisect) and running token and quote totals before each level."""
+    neg, tok, quote = [], [0.0], [0.0]
+    for p, q in bids:
+        neg.append(-p)
+        tok.append(tok[-1] + q / p)
+        quote.append(quote[-1] + q)
+    return neg, tok, quote
+
+
 def _book_output(bids: tuple[tuple[float, float], ...], tokens_in: float) -> float:
     """Quote paid for `tokens_in` (after fee) walking the bids from the best price down."""
-    out = 0.0
-    for price, quote in bids:
-        need = quote / price
-        if tokens_in <= need:
-            return out + tokens_in * price
-        out += quote
-        tokens_in -= need
-    return out  # past the last level the pool has nothing left to pay
+    _, tok, quote = _book_index(bids)
+    i = bisect_right(tok, tokens_in) - 1  # levels 0..i-1 are emptied
+    if i >= len(bids):
+        return quote[-1]  # past the last level the pool has nothing left to pay
+    return quote[i] + (tokens_in - tok[i]) * bids[i][0]
+
+
+def curve_steps(segments: list[tuple[float, float, float]], base_decimals: int,
+                quote_decimals: int) -> list[tuple[float, float]]:
+    """A concentrated-liquidity curve walked away from the price, as fixed-price steps.
+
+    `segments`: (liquidity L, sqrt price start, sqrt price end) in raw units, in walking
+    order, each inside one tick range (constant L). Over a step the pool trades
+    dx = L(1/s_lo - 1/s_hi) base for dy = L(s_hi - s_lo) quote. Steps start at 0.01%
+    of price and grow to 1%, so small trades see the exact curve and large ones stay
+    cheap to evaluate. Returns (base, quote, raw sqrt price mid-step) per step, in token units.
+    """
+    out: list[tuple[float, float, float]] = []
+    step = 0.0001
+    for liq, s_from, s_to in segments:
+        if liq <= 0 or s_from <= 0 or s_to <= 0 or s_from == s_to:
+            continue
+        down = s_to < s_from
+        s = s_from
+        while (s > s_to) if down else (s < s_to):
+            nxt = s * math.sqrt(1 - step) if down else s * math.sqrt(1 + step)
+            nxt = max(nxt, s_to) if down else min(nxt, s_to)
+            lo, hi = min(s, nxt), max(s, nxt)
+            dx = liq * (1 / lo - 1 / hi) / 10**base_decimals
+            dy = liq * (hi - lo) / 10**quote_decimals
+            if dx > 0 and dy > 0:
+                out.append((dx, dy, math.sqrt(lo * hi)))
+            s = nxt
+            step = min(step * 1.5, 0.01)
+    return out
 
 
 def pool_output_usd(pool: Pool, amount: float) -> float:
@@ -162,8 +202,9 @@ def _amount_at_marginal(pool: Pool, marginal: float) -> float:
     level priced at or above it.
     """
     if pool.bids:
-        g = (1 - pool.fee) * pool.quote_price_usd
-        return sum(q / p for p, q in pool.bids if p * g >= marginal) / (1 - pool.fee)
+        neg, tok, _ = _book_index(pool.bids)
+        n = bisect_right(neg, -marginal / ((1 - pool.fee) * pool.quote_price_usd))  # levels priced >= that
+        return tok[n] / (1 - pool.fee)
     x, y, g, p = pool.token_reserve, pool.quote_reserve, 1 - pool.fee, pool.quote_price_usd
     q = (math.sqrt(x * y * g * p / marginal) - x) / g
     if pool.quote_cap < y:  # past the point where the pool runs out of quote, selling more pays nothing

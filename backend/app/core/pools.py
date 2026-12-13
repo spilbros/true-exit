@@ -6,7 +6,7 @@ import math
 import re
 from dataclasses import dataclass, replace
 
-from app.core.exit_model import Pool, anchored_pool, book_pool, reprice, scaled
+from app.core.exit_model import Pool, anchored_pool, book_pool, curve_steps, reprice, scaled
 
 SOL = "So11111111111111111111111111111111111111112"
 USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
@@ -236,6 +236,9 @@ def with_onchain_reserves(pools: list[BuiltPool], reserves: dict, mint: str) -> 
             if r.bins:
                 out.append(_onchain_book(b, r, token_is_base=r.base_mint == mint))
                 continue
+            if r.tick_range and r.sqrt_price:
+                out.append(_onchain_ticks(b, r, token_is_base=r.base_mint == mint))
+                continue
             out.append(_onchain_concentrated(b, tok, quote, v_tok, v_quote, r.fee))
             continue
         pool = replace(b.pool, token_reserve=tok, quote_reserve=quote)
@@ -249,6 +252,29 @@ def with_onchain_reserves(pools: list[BuiltPool], reserves: dict, mint: str) -> 
     return out
 
 
+MAX_LEVEL_FEE = 0.10  # both DLMM and Whirlpool cap the total fee at 10%
+
+
+def level_fee(curve, index: int) -> float:
+    """Fee where the swap has moved to bin / tick group `index`.
+
+    `curve` (from clients/solana_rpc): [base, control, multiplier, denominator, scale,
+    max_va, v_ref, reference index, group size]. va = min(v_ref + |ref - index| * 10,000,
+    max_va); fee = base + ceil(control * (va * multiplier)^2 / denominator) / scale.
+    """
+    base, control, mult, denom, scale, max_va, v_ref, ref, _ = curve
+    va = min(v_ref + abs(ref - index) * 10_000, max_va)
+    return min(base + -(-control * (va * mult) ** 2 // denom) / scale, MAX_LEVEL_FEE)
+
+
+def _with_level_fees(levels, fees, pool_fee: float, bids: bool):
+    """Fold a per-level fee into each level's price, relative to the pool's own fee: a bid
+    pays less per token, an ask asks more."""
+    if bids:
+        return [(p * (1 - f) / (1 - pool_fee), q) for (p, q), f in zip(levels, fees)]
+    return [(p * (1 - pool_fee) / (1 - f), q) for (p, q), f in zip(levels, fees)]
+
+
 def _onchain_book(b: BuiltPool, r, token_is_base: bool) -> BuiltPool:
     """A Meteora DLMM pool from its bins: each bin a fixed price (quote per base) holding
     some base and some quote. A seller of the base token takes the quote of bins at and
@@ -256,20 +282,94 @@ def _onchain_book(b: BuiltPool, r, token_is_base: bool) -> BuiltPool:
     `r.bins`: (bin price in quote per base, base amount, quote amount), active bin first
     among `r.active_index`."""
     bins, a = r.bins, r.active_index
+    below, above = list(reversed(bins[: a + 1])), bins[a:]  # walking away from the active bin
     if token_is_base:
-        bids = [(p, y) for p, _, y in bins[: a + 1]]
-        asks = [(p, x) for p, x, _ in bins[a:]]
+        bids, bid_bins = [(p, y) for p, _, y, _ in below], below
+        asks, ask_bins = [(p, x) for p, x, _, _ in above], above
         spot, tok, quote = bins[a][0], r.base, r.quote
     else:
-        bids = [(1 / p, x) for p, x, _ in bins[a:]]
-        asks = [(1 / p, y) for p, _, y in bins[: a + 1]]
+        bids, bid_bins = [(1 / p, x) for p, x, _, _ in above], above
+        asks, ask_bins = [(1 / p, y) for p, _, y, _ in below], below
         spot, tok, quote = 1 / bins[a][0], r.quote, r.base
     fee = r.fee if r.fee is not None else b.pool.fee
+    if r.fee_curve:
+        fee = level_fee(r.fee_curve, bins[a][3])
+        bids = _with_level_fees(bids, [level_fee(r.fee_curve, x[3]) for x in bid_bins], fee, bids=True)
+        asks = _with_level_fees(asks, [level_fee(r.fee_curve, x[3]) for x in ask_bins], fee, bids=False)
     pool = book_pool(b.pool.address, b.pool.dex, bids, asks, spot, b.pool.quote_price_usd, fee,
                      tvl_usd=(tok * spot + quote) * b.pool.quote_price_usd)
     if pool.quote_reserve <= 0:
         return replace(b, pool=replace(b.pool, fee=fee), fee_source="on-chain")
     return replace(b, pool=pool, fee_source="on-chain", onchain=True)
+
+
+def clmm_segments(r, down: bool) -> list[tuple[float, float, float]]:
+    """(L, sqrt price from, sqrt price to) ranges walking from the current price down (a
+    seller of the base) or up, crossing initialized ticks, to the edge of the fetched
+    tick arrays. Crossing a tick downward removes its liquidity_net, upward adds it."""
+    lo, hi = r.tick_range
+    liq, s, cur = float(r.liquidity), r.sqrt_price, r.tick_current
+    sqrt_at = lambda t: 1.0001 ** (t / 2)
+    out = []
+    ticks = list(r.ticks)
+    if r.fee_curve:  # an adaptive fee changes at every tick group: cut the curve there too
+        g = r.fee_curve[8]
+        ticks += [[t, 0] for t in range(lo // g * g, hi + 1, g)]
+    if down:
+        for t, net in sorted(((t, n) for t, n in ticks if lo <= t <= cur), reverse=True):
+            s_t = sqrt_at(t)
+            out.append((liq, s, s_t))
+            liq, s = liq - net, s_t
+        out.append((liq, s, sqrt_at(lo)))
+    else:
+        for t, net in sorted((t, n) for t, n in ticks if cur < t <= hi):
+            s_t = sqrt_at(t)
+            out.append((liq, s, s_t))
+            liq, s = liq + net, s_t
+        out.append((liq, s, sqrt_at(hi)))
+    return [seg for seg in out if seg[0] > 0 and seg[1] != seg[2]]
+
+
+def _onchain_ticks(b: BuiltPool, r, token_is_base: bool) -> BuiltPool:
+    """A Whirlpool / Raydium CLMM pool from its ticks: the curve on each tick range,
+    cut into fixed-price steps, as a book (see exit_model.curve_steps)."""
+    down = curve_steps(clmm_segments(r, down=True), r.base_decimals, r.quote_decimals)
+    up = curve_steps(clmm_segments(r, down=False), r.base_decimals, r.quote_decimals)
+    spot_base = r.sqrt_price ** 2 * 10 ** (r.base_decimals - r.quote_decimals)  # quote per base
+    if token_is_base:
+        bids, bid_steps = [(dy / dx, dy) for dx, dy, _ in down], down
+        asks, ask_steps = [(dy / dx, dx) for dx, dy, _ in up], up
+        spot, tok, quote = spot_base, r.base, r.quote
+    else:
+        bids, bid_steps = [(dx / dy, dx) for dx, dy, _ in up], up
+        asks, ask_steps = [(dx / dy, dy) for dx, dy, _ in down], down
+        spot, tok, quote = 1 / spot_base, r.quote, r.base
+    fee = r.fee if r.fee is not None else b.pool.fee
+    if r.fee_curve:
+        group = r.fee_curve[8]
+        at = lambda s_mid: math.floor(2 * math.log(s_mid) / math.log(1.0001)) // group  # tick group of a step
+        fee = level_fee(r.fee_curve, r.tick_current // group)
+        bids = _with_level_fees(bids, [level_fee(r.fee_curve, at(x[2])) for x in bid_steps], fee, bids=True)
+        asks = _with_level_fees(asks, [level_fee(r.fee_curve, at(x[2])) for x in ask_steps], fee, bids=False)
+    pool = book_pool(b.pool.address, b.pool.dex, bids, asks, spot, b.pool.quote_price_usd, fee,
+                     tvl_usd=(tok * spot + quote) * b.pool.quote_price_usd)
+    if pool.quote_reserve <= 0:
+        return replace(b, pool=replace(b.pool, fee=fee), fee_source="on-chain")
+    # The curve can't pay out more than the vault holds (ticks we misread, or the edge of the range).
+    if pool.quote_reserve > quote:
+        pool = _capped_book(pool, quote)
+    return replace(b, pool=pool, fee_source="on-chain", onchain=True)
+
+
+def _capped_book(pool: Pool, cap: float) -> Pool:
+    bids, left = [], cap
+    for p, q in pool.bids:
+        if left <= 0:
+            break
+        bids.append((p, min(q, left)))
+        left -= q
+    return book_pool(pool.address, pool.dex, bids, list(pool.asks), pool.quote_reserve / pool.token_reserve,
+                     pool.quote_price_usd, pool.fee, pool.tvl_usd)
 
 
 def _onchain_concentrated(b: BuiltPool, tok: float, quote: float, v_tok: float, v_quote: float,
@@ -342,8 +442,15 @@ def onchain_price_usd(pools: list[BuiltPool]) -> float | None:
     # concentrated pool priced outside its range holds only the token, so its "spot"
     # is no trade anyone can make (13 Dec 2026, 2027: a Raydium CLMM with $555 of the
     # token and 0.05 SOL, spot +79%, moved the reference price +4% weighted by value).
+    # Pools paired with another token carry that token's price too: vetted ones (PUMP,
+    # JitoSOL...) set the reference only when no pool trades straight against
+    # SOL/USDC/USDT (RBLX, 13 Dec 2026: a $14K two-hop pool 4.6% above moved it +0.65%).
+    # An unvetted pair token's price is CoinGecko's snapshot, never fresh: such pools
+    # don't set it at all (SC, 13 Dec 2026: the only pool read on-chain, +3.9%).
+    onchain = [b for b in pools if b.onchain and b.spot_price_usd > 0 and b.via in EXIT_MINTS]
+    onchain = [b for b in onchain if not b.two_hop] or onchain
     live = [(b.spot_price_usd, 2 * min(b.pool.quote_reserve, b.pool.quote_cap) * b.pool.quote_price_usd)
-            for b in pools if b.onchain and b.spot_price_usd > 0]
+            for b in onchain]
     total = sum(w for _, w in live)
     return sum(p * w for p, w in live) / total if total > 0 else None
 

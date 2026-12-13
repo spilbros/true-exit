@@ -36,7 +36,7 @@ def test_parse_bins_orders_by_price_and_finds_the_active_bin():
     arr = bin_array(-1, {66: (0, 5_000_000), 67: (0, 3_000_000), 68: (2_000_000_000, 1_000_000), 69: (4_000_000_000, 0)})
     bins, active = parse_dlmm_bins([arr], active_id=-2, bin_step=100, base_decimals=9, quote_decimals=6)
     assert [round(b[0] / bins[active][0], 4) for b in bins] == [round(1.01 ** k, 4) for k in (-2, -1, 0, 1)]
-    assert bins[active][1:] == [2.0, 1.0] and active == 2
+    assert bins[active][1:] == [2.0, 1.0, -2] and active == 2
     assert abs(bins[active][0] - 1.01 ** -2 * 1000) < 1e-9  # raw price x 10^(9-6)
 
 

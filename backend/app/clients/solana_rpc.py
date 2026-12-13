@@ -18,6 +18,7 @@ import base64
 import hashlib
 import math
 import struct
+import time
 from dataclasses import dataclass
 
 import httpx
@@ -100,8 +101,8 @@ def dlmm_bin_arrays(lb_pair: str, active_id: int, bin_step: int) -> list[str]:
 
 def parse_dlmm_bins(arrays: list[bytes], active_id: int, bin_step: int, base_decimals: int,
                     quote_decimals: int) -> tuple[list[list[float]], int]:
-    """Non-empty bins, lowest price first, as [price quote-per-base, base, quote] in token
-    units, and the index of the active bin in that list (kept even when empty)."""
+    """Non-empty bins, lowest price first, as [price quote-per-base, base, quote, bin id] in
+    token units, and the index of the active bin in that list (kept even when empty)."""
     found: dict[int, tuple[int, int]] = {}
     for data in arrays:
         if len(data) < DLMM_BINS_OFFSET + DLMM_BINS_PER_ARRAY * DLMM_BIN_SIZE:
@@ -115,8 +116,61 @@ def parse_dlmm_bins(arrays: list[bytes], active_id: int, bin_step: int, base_dec
     step = 1 + bin_step / 10_000
     scale = 10 ** (base_decimals - quote_decimals)
     ids = sorted(found)
-    bins = [[step ** i * scale, found[i][0] / 10 ** base_decimals, found[i][1] / 10 ** quote_decimals] for i in ids]
+    bins = [[step ** i * scale, found[i][0] / 10 ** base_decimals, found[i][1] / 10 ** quote_decimals, i] for i in ids]
     return bins, ids.index(active_id)
+
+
+TICKS_PER_ARRAY = {ORCA_WHIRLPOOL: 88, RAYDIUM_CLMM: 60}
+CLMM_MAX_ARRAYS_EACH_SIDE = 6
+TICKS_60_PCT = 9163  # ln(1 / 0.4) / ln(1.0001): a 60% price fall, or 2.5x up
+
+
+def clmm_tick_arrays(program: str, pool: str, tick_current: int, spacing: int) -> tuple[list[str], tuple[int, int]]:
+    """Tick-array accounts around the current tick and the tick range they cover.
+
+    Whirlpool seeds the start index as a decimal string, Raydium CLMM as big-endian i32."""
+    span = TICKS_PER_ARRAY[program] * spacing
+    k = max(1, min(CLMM_MAX_ARRAYS_EACH_SIDE, math.ceil(TICKS_60_PCT / span)))
+    center = tick_current // span * span
+    pool_key = b58decode(pool)
+    starts = [center + i * span for i in range(-k, k + 1)]
+    seed = (lambda st: str(st).encode()) if program == ORCA_WHIRLPOOL else (lambda st: struct.pack(">i", st))
+    return ([find_program_address([b"tick_array", pool_key, seed(st)], program) for st in starts],
+            (starts[0], starts[-1] + span))
+
+
+def parse_tick_arrays(program: str, arrays: list[bytes], spacing: int) -> list[list[int]]:
+    """Initialized ticks with their liquidity_net, from Whirlpool (fixed or dynamic) or
+    Raydium CLMM tick arrays."""
+    out: list[list[int]] = []
+    i128 = lambda d, o: int.from_bytes(d[o:o + 16], "little", signed=True)
+    for d in arrays:
+        if program == RAYDIUM_CLMM and len(d) >= 44 + 60 * 168:
+            for i in range(60):
+                o = 44 + i * 168
+                tick, = struct.unpack_from("<i", d, o)
+                net = i128(d, o + 4)
+                if net:
+                    out.append([tick, net])
+        elif program == ORCA_WHIRLPOOL and len(d) == 9988:  # fixed: 88 ticks of 113 bytes
+            start, = struct.unpack_from("<i", d, 8)
+            for i in range(88):
+                o = 12 + i * 113
+                if d[o] and (net := i128(d, o + 1)):
+                    out.append([start + i * spacing, net])
+        elif program == ORCA_WHIRLPOOL and len(d) >= 60:  # dynamic: 1 byte when empty, 113 when set
+            start, = struct.unpack_from("<i", d, 8)
+            o = 60
+            for i in range(88):
+                if o >= len(d):
+                    break
+                if d[o]:
+                    if net := i128(d, o + 1):
+                        out.append([start + i * spacing, net])
+                    o += 113
+                else:
+                    o += 1
+    return sorted(out)
 
 
 def b58encode(b: bytes) -> str:
@@ -146,6 +200,10 @@ class PoolLayout:
     sqrt_price: float = 0.0  # concentrated pools: sqrt(raw quote per raw base)
     active_id: int | None = None  # Meteora DLMM: active bin and bin step (basis points)
     bin_step: int = 0
+    tick_spacing: int = 0  # Whirlpool / Raydium CLMM: tick spacing and the current tick
+    tick_current: int = 0
+    adaptive: bool = False  # Whirlpool with an adaptive fee (Oracle account)
+    raw: bytes = b""  # DLMM: the LbPair head, for the per-bin fee
 
 
 def parse_cpmm_config(data: bytes, creator_fee_enabled: bool) -> float | None:
@@ -186,6 +244,59 @@ def dlmm_fee(data: bytes) -> float:
     base = base_factor * bin_step * 10 * 10 ** power
     variable = ((volatility * bin_step) ** 2 * variable_fee_control + 99_999_999_999) // 100_000_000_000
     return min((base + variable) / DLMM_FEE_PRECISION, DLMM_MAX_FEE)
+
+
+def dlmm_fee_curve(data: bytes, now: float) -> list:
+    """Meteora DLMM's per-bin fee, as a FeeCurve list (see core/pools.level_fee).
+
+    The variable fee grows with the volatility accumulator, which a swap raises by
+    10,000 for every bin it moves from the reference bin: va = min(v_ref + |ref - bin|
+    * 10,000, max). The reference is reset as the program does at the start of a swap:
+    after filter_period seconds since the last update the reference bin becomes the
+    active one, and v_ref decays (x reduction_factor / 10,000) or, after decay_period,
+    drops to 0 (MeteoraAg/dlmm-sdk lb_pair update_references).
+    """
+    base_factor, filter_period, decay_period, reduction, vfc, max_va = struct.unpack_from("<HHHHII", data, 8)
+    power = data[34]
+    va, v_ref, i_ref = struct.unpack_from("<IIi", data, 40)
+    last, = struct.unpack_from("<q", data, 56)
+    active, = struct.unpack_from("<i", data, 76)
+    bin_step, = struct.unpack_from("<H", data, 80)
+    elapsed = now - last
+    if elapsed >= filter_period:
+        i_ref = active
+        v_ref = va * reduction // 10_000 if elapsed < decay_period else 0
+    base = base_factor * bin_step * 10 * 10**power / DLMM_FEE_PRECISION
+    # fee = base + ceil((va * bin_step)^2 * vfc / 1e11) / 1e9
+    return [base, vfc, bin_step, 100_000_000_000, DLMM_FEE_PRECISION, max_va, v_ref, i_ref, 1]
+
+
+def whirlpool_fee_curve(oracle: bytes, static_fee: float, tick_current: int, now: float) -> list | None:
+    """Orca Whirlpool adaptive fee from its Oracle account, as a FeeCurve list.
+
+    Oracle: discriminator, whirlpool, trade_enable_timestamp, then constants (filter,
+    decay, reduction u16, control u32, max_va u32, tick_group_size u16, major-swap
+    ticks u16) at 48 and variables (last reference update u64, last major swap u64,
+    v_ref u32, group reference i32, va u32) at 82. Per tick group crossed:
+    fee = static + ceil(control * (va * group_size)^2 / 1e13) per 1e6, va as in DLMM
+    with the group index for the bin (orca-so/whirlpools state/oracle.rs,
+    manager/fee_rate_manager.rs).
+    """
+    if len(oracle) < 110:
+        return None
+    filter_period, decay_period, reduction, control, max_va, group = struct.unpack_from("<HHHIIH", oracle, 48)
+    last_ref, last_major, v_ref, g_ref, va = struct.unpack_from("<QQIiI", oracle, 82)
+    if not group:
+        return None
+    g_now = tick_current // group
+    if now - last_ref > 3_600:
+        g_ref, v_ref = g_now, 0
+    else:
+        elapsed = now - max(last_ref, last_major)
+        if elapsed >= filter_period:
+            g_ref = g_now
+            v_ref = va * reduction // 10_000 if elapsed < decay_period else 0
+    return [static_fee, control, group, 10_000_000_000_000, CLMM_FEE_DENOMINATOR, max_va, v_ref, g_ref, group]
 
 
 def parse_pool_account(owner: str, data: bytes) -> PoolLayout | None:
@@ -232,15 +343,21 @@ def parse_pool_account(owner: str, data: bytes) -> PoolLayout | None:
     if owner == ORCA_WHIRLPOOL and len(data) >= 245:
         return PoolLayout(owner, key(101), key(181), key(133), key(213),
                           fee=struct.unpack_from("<H", data, 45)[0] / CLMM_FEE_DENOMINATOR,
-                          liquidity=u128(49), sqrt_price=u128(65) / Q64)
+                          liquidity=u128(49), sqrt_price=u128(65) / Q64,
+                          tick_spacing=struct.unpack_from("<H", data, 41)[0],
+                          tick_current=struct.unpack_from("<i", data, 81)[0],
+                          # fee tier index differs from tick spacing: an adaptive-fee pool with an Oracle
+                          adaptive=struct.unpack_from("<H", data, 43)[0] != struct.unpack_from("<H", data, 41)[0])
     if owner == RAYDIUM_CLMM and len(data) >= 269:
         return PoolLayout(owner, key(73), key(105), key(137), key(169), fee_config=key(9),
-                          liquidity=u128(237), sqrt_price=u128(253) / Q64)
+                          liquidity=u128(237), sqrt_price=u128(253) / Q64,
+                          tick_spacing=struct.unpack_from("<H", data, 235)[0],
+                          tick_current=struct.unpack_from("<i", data, 269)[0])
     if owner == METEORA_DLMM and len(data) >= 216:
         active_id, = struct.unpack_from("<i", data, 76)
         bin_step, = struct.unpack_from("<H", data, 80)
         return PoolLayout(owner, key(88), key(120), key(152), key(184), fee=dlmm_fee(data),
-                          active_id=active_id, bin_step=bin_step)
+                          active_id=active_id, bin_step=bin_step, raw=data[:96])
     return None
 
 
@@ -262,6 +379,18 @@ class Reserves:
     # which one is active. Empty when not read.
     bins: tuple = ()
     active_index: int = 0
+    # Whirlpool / Raydium CLMM read tick by tick: raw L and sqrt price (sqrt of raw quote
+    # per raw base), the current tick, initialized ticks as [tick, liquidity_net] and the
+    # tick range the fetched arrays cover (outside it the depth is unknown).
+    liquidity: float = 0.0
+    sqrt_price: float = 0.0
+    tick_current: int = 0
+    ticks: tuple = ()
+    tick_range: tuple = ()
+    base_decimals: int = 0
+    quote_decimals: int = 0
+    # Fee that changes along the swap (DLMM bins, adaptive Whirlpools): see core/pools.level_fee.
+    fee_curve: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -419,7 +548,12 @@ class SolanaRPC:
                 configs = sorted({lay.fee_config for lay in layouts.values() if lay.fee_config})
                 bin_arrays = {a: dlmm_bin_arrays(a, lay.active_id, lay.bin_step)
                               for a, lay in layouts.items() if lay.active_id is not None and lay.bin_step}
-                arrays = [x for xs in bin_arrays.values() for x in xs]
+                tick_arrays = {a: clmm_tick_arrays(lay.program, a, lay.tick_current, lay.tick_spacing)
+                               for a, lay in layouts.items() if lay.tick_spacing and lay.program in TICKS_PER_ARRAY}
+                oracles = {a: find_program_address([b"oracle", b58decode(a)], ORCA_WHIRLPOOL)
+                           for a, lay in layouts.items() if lay.adaptive}
+                arrays = ([x for xs in bin_arrays.values() for x in xs] + [x for xs, _ in tick_arrays.values() for x in xs]
+                          + list(oracles.values()))
                 # Fee configs and bin arrays ride along: jsonParsed falls back to base64 for program accounts.
                 parsed = await self._multiple(vaults + configs + arrays, "jsonParsed")
                 array_data: dict[str, bytes] = {}
@@ -455,11 +589,23 @@ class SolanaRPC:
                         bins, active_index = parse_dlmm_bins(
                             [array_data[x] for x in bin_arrays[addr] if x in array_data],
                             lay.active_id, lay.bin_step, b_dec, q_dec)
+                    clmm: list = [0.0, 0.0, 0, [], [], b_dec, q_dec]
+                    if addr in tick_arrays:
+                        xs, rng = tick_arrays[addr]
+                        clmm = [float(lay.liquidity), lay.sqrt_price, lay.tick_current,
+                                parse_tick_arrays(lay.program, [array_data[x] for x in xs if x in array_data], lay.tick_spacing),
+                                list(rng), b_dec, q_dec]
+                    now = time.time()
+                    curve: list = []
+                    if lay.raw:
+                        curve = dlmm_fee_curve(lay.raw, now)
+                    elif addr in oracles and oracles[addr] in array_data and fee is not None:
+                        curve = whirlpool_fee_curve(array_data[oracles[addr]], fee, lay.tick_current, now) or []
                     if base > 0 and quote > 0:
                         out[addr] = [lay.base_mint, lay.quote_mint, base, quote, fee, lay.program,
-                                     lay.pump_canonical, v_base, v_quote, bins, active_index]
+                                     lay.pump_canonical, v_base, v_quote, bins, active_index, *clmm, curve]
                 return out
-            raw = await self._cached("rpc:reserves:v5:" + ",".join(sorted(pools)), TTL_RESERVES, fetch)
+            raw = await self._cached("rpc:reserves:v7:" + ",".join(sorted(pools)), TTL_RESERVES, fetch)
             return {a: Reserves(*v) for a, v in (raw or {}).items()}
         except (httpx.HTTPError, KeyError, TypeError, ValueError, struct.error):
             return {}
