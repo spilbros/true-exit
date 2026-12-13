@@ -8,6 +8,7 @@ one client per user request to log the cost of that request.
 from __future__ import annotations
 
 import asyncio
+import html
 from typing import Any
 
 import httpx
@@ -29,6 +30,20 @@ TTL_HOLDERS = 30 * 60
 TTL_TOKEN_INFO = 6 * 3600
 TTL_LIQUIDITY_EVENTS = 10 * 60
 TTL_SEARCH = 10 * 60
+
+
+# Text fields CoinGecko returns HTML-escaped ("S&amp;P"); the UI escapes on output itself.
+TEXT_KEYS = frozenset({"name", "symbol"})
+
+
+def unescape_text(data: Any) -> Any:
+    """Decode HTML entities in every name/symbol field of a response, at any depth."""
+    if isinstance(data, dict):
+        return {k: html.unescape(v) if k in TEXT_KEYS and isinstance(v, str) else unescape_text(v)
+                for k, v in data.items()}
+    if isinstance(data, list):
+        return [unescape_text(v) for v in data]
+    return data
 
 
 class NotTracked(Exception):
@@ -88,7 +103,7 @@ class CoinGeckoClient:
                 delay *= 2
                 continue
             r.raise_for_status()
-            return r.json()
+            return unescape_text(r.json())
         raise RuntimeError("unreachable")
 
     async def token(self, mint: str) -> dict:
