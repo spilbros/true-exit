@@ -41,6 +41,21 @@ class PoolView(BaseModel):
     two_hop: bool
     share_of_exit: float  # share of the 100% sell routed here, by USD returned
     url: str
+    locked_pct: float | None = None  # LP locked or burned, % (CoinGecko, updated daily); None: unknown
+
+
+class LiquidityPull(BaseModel):
+    """Stress scenario: the same sell if the pool with the most liquidity were pulled (pool model only)."""
+
+    pool_address: str
+    dex: str
+    liquidity_usd: float
+    share_of_liquidity: float  # of all the pools the sell can use
+    locked_pct: float | None  # that pool's LP locked or burned, %; None: unknown
+    only_pool: bool  # nothing left to sell into without it
+    receive_usd: float  # the sell with every pool
+    receive_without_usd: float  # the sell without the biggest pool
+    drop_pct: float  # 1 - without / with, in percent
 
 
 RangePosition = Literal["inside", "below", "above"]
@@ -101,6 +116,7 @@ class PositionExit(BaseModel):
     plans: list[ExitPlan] = []  # one per loss budget that has a plan
     # The full-sell row and plans follow Jupiter's quote; smaller sells, curve and limits are model-only.
     jupiter_adjusted: bool = False
+    liquidity_pull: LiquidityPull | None = None  # selling the whole position without the biggest pool
 
 
 class Holding(BaseModel):
@@ -194,6 +210,7 @@ class TradeCheck(BaseModel):
     curve: list[RoundTripPoint]
     # The headline, range and exit leg were moved to Jupiter's quote; the size tables and curve stay pool-model only.
     jupiter_adjusted: bool = False
+    liquidity_pull: LiquidityPull | None = None  # selling the bought tokens without the biggest pool
 
 
 class JupiterRoundTrip(BaseModel):

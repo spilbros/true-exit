@@ -32,6 +32,19 @@ export interface PoolView {
   two_hop: boolean;
   share_of_exit: number;
   url: string;
+  locked_pct?: number | null;
+}
+/** Stress scenario: the same sell without the pool holding the most liquidity (pool model only). */
+export interface LiquidityPull {
+  pool_address: string;
+  dex: string;
+  liquidity_usd: number;
+  share_of_liquidity: number;
+  locked_pct: number | null;
+  only_pool: boolean;
+  receive_usd: number;
+  receive_without_usd: number;
+  drop_pct: number;
 }
 export interface JupiterCheck {
   quote_usd: number | null;
@@ -72,6 +85,7 @@ export interface PositionExit {
   plan?: ExitPlan | null;
   plans?: ExitPlan[];
   jupiter_adjusted?: boolean;
+  liquidity_pull?: LiquidityPull | null;
 }
 export interface Holding {
   mint: string;
@@ -157,6 +171,7 @@ export interface TradeCheck {
   max_position: MaxSell[];
   max_safe: MaxSell[];
   jupiter_adjusted?: boolean;
+  liquidity_pull?: LiquidityPull | null;
   curve: RoundTripPoint[];
 }
 export interface JupiterRoundTrip {

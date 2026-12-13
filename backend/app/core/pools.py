@@ -155,6 +155,7 @@ class BuiltPool:
     price_drift: float = 0.0  # reported pool price / market price - 1, before re-centring
     via_liquidity_usd: float | None = None  # pair token's own DEX liquidity, when looked up
     onchain: bool = False  # reserves (and Raydium's fee) read from the pool's vaults, not CoinGecko
+    locked_pct: float | None = None  # share of LP locked or burned (CoinGecko, daily); None: unknown
 
     @property
     def two_hop(self) -> bool:
@@ -208,7 +209,7 @@ def build_pools(detail: list[dict], mint: str) -> list[BuiltPool]:
             a["address"], dex, tok_bal, q_bal, tok_in_quote, q_price, fee,
             concentrated=dex not in CONSTANT_PRODUCT_DEXES,
         )
-        out.append(BuiltPool(pool, fee_src, via))
+        out.append(BuiltPool(pool, fee_src, via, locked_pct=_num(a.get("locked_liquidity_percentage"))))
     return out
 
 

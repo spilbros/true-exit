@@ -10,6 +10,7 @@ import {
   flagList,
   jupiterLine,
   jupiterSwapUrl,
+  pullLine,
   sourcesLine,
   metaLine,
   poolTable,
@@ -345,6 +346,7 @@ function detail(h: Holding, r: PortfolioReport): string {
         ${fullExit(h)}
       </div>
       <div><h3 class="label mb-3">Risk flags</h3>${flagList(h.flags)}</div>
+      ${pullLine(e.liquidity_pull, "selling your whole position")}
       ${sourcesLine(r.meta.sources, ["market", "risk", "quote"], [h.mint, ...e.pools.map((p) => p.address)], "")}
       <details class="group">
         <summary class="label cursor-pointer select-none hover:text-ink">Checks run (${Object.keys(h.checks).length})</summary>

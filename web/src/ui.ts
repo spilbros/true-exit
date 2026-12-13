@@ -1,6 +1,6 @@
-import type { CheckStatus, Confidence, Flag, JupiterCheck, PoolView, RangePosition, Source, SourceRole } from "./api";
+import type { CheckStatus, Confidence, Flag, JupiterCheck, LiquidityPull, PoolView, RangePosition, Source, SourceRole } from "./api";
 import { ApiError } from "./api";
-import { esc, pct, short, signedPct, usd } from "./format";
+import { esc, pct, sev, short, signedPct, usd } from "./format";
 
 export const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const USDT = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
@@ -72,6 +72,28 @@ export function jupiterLine(j: JupiterCheck | null): string {
   return `<span class="num text-ink">${usd(j.quote_usd)}</span>
     <span class="chip ${cls}" title="Our pool model, before any adjustment, against Jupiter's live quote for the same amount.">${gapText(j.diff_pct)}</span>
     ${rangeChip(j.vs_range)}`;
+}
+
+function lockNote(locked: number | null): string {
+  if (locked == null) return "Whether its LP is locked is unknown.";
+  if (locked >= 99) return `Its LP is ${pct(locked, 0)} locked or burned (CoinGecko, updated daily), so this is unlikely for that pool.`;
+  if (locked < 0.5) return "Its LP isn't locked (CoinGecko, updated daily).";
+  return `Only ${pct(locked, 0)} of its LP is locked (CoinGecko, updated daily).`;
+}
+
+/** "If the biggest pool were pulled…": how much an exit leans on one liquidity provider. */
+export function pullLine(p: LiquidityPull | null | undefined, what: string): string {
+  if (!p || p.receive_usd <= 0) return "";
+  const pool = `<a class="link" href="https://www.geckoterminal.com/solana/pools/${esc(p.pool_address)}" target="_blank" rel="noopener">${esc(p.dex)}</a>, <span class="num">${usd(p.liquidity_usd, { compact: true })}</span>`;
+  const body = p.only_pool
+    ? `All the liquidity you'd sell into sits in one pool (${pool}). If it were pulled, there'd be no way out.`
+    : `If the biggest pool (${pool}, ${pct(p.share_of_liquidity * 100, 0)} of the liquidity) were pulled, ${what} would get
+       <span class="num text-ink">${usd(p.receive_without_usd)}</span> instead of <span class="num">${usd(p.receive_usd)}</span> in our pool model
+       (<span class="num ${sev(p.drop_pct)}">−${pct(p.drop_pct, p.drop_pct < 10 ? 1 : 0)}</span>).`;
+  return `<div class="border-l-2 ${p.only_pool || p.drop_pct > 20 ? "border-l-loss" : "border-rule-2"} pl-4">
+    <p class="label" title="A stress scenario, not a forecast: the same sell through our pool model, with and without the pool that holds the most liquidity.">If the biggest pool were pulled</p>
+    <p class="mt-1 text-sm text-ink-2">${body} ${lockNote(p.locked_pct)}</p>
+  </div>`;
 }
 
 export function flagList(flags: Flag[]): string {

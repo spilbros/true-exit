@@ -8,6 +8,7 @@ import math
 from app.core import confidence
 from app.core.exit_model import loss_pct, max_amount_within_loss, optimal_split, pool_output_usd
 from app.core.pools import BuiltPool
+from app.core.stress import biggest_pool_pulled
 from app.schemas import CurvePoint, ExitPlan, MaxSell, PoolView, PositionExit, SellOutcome
 
 SELL_FRACTIONS = (0.25, 0.5, 1.0)
@@ -40,6 +41,7 @@ def pool_views(built: list[BuiltPool], amounts: tuple[float, ...]) -> list[PoolV
                 fee_pct=b.pool.fee * 100, fee_source=b.fee_source,
                 model="concentrated (approximated)" if b.pool.concentrated else "constant-product",
                 two_hop=b.two_hop, share_of_exit=o / total_out, url=GECKOTERMINAL_POOL + b.pool.address,
+                locked_pct=b.locked_pct,
             )
             for b, o in zip(built, outs)
         ),
@@ -108,6 +110,7 @@ def analyse_position(
         pools=views, exit_liquidity_usd=sum(p.liquidity_usd for p in pools),
         plan=next((x for x in plans if x.budget_pct == PLAN_BUDGET_PCT), None),
         plans=plans,
+        liquidity_pull=biggest_pool_pulled(built, balance),
     )
 
 

@@ -17,6 +17,7 @@ from app.core import confidence, risk
 from app.core.pools import EXCLUDED_DEXES, QUOTE_MINTS
 from app.core.exit_model import loss_pct, optimal_split
 from app.core.position import pool_views
+from app.core.stress import biggest_pool_pulled
 from app.core.trade import analyse_trade
 from app.schemas import (
     Flag,
@@ -180,6 +181,7 @@ async def trade_check(
     views = []
     if check is not None:
         sell_split = optimal_split([b.pool for b in pools], check.tokens)
+        check = check.model_copy(update={"liquidity_pull": biggest_pool_pulled(pools, check.tokens)})
         views = pool_views(pools, sell_split.amounts)
         jup_tokens = await jup.buy_quote_tokens(mint, usd, decimals)
         jup_back = await jup.sell_quote_usd(mint, jup_tokens, decimals) if jup_tokens else None
