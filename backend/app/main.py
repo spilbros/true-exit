@@ -29,6 +29,7 @@ from app.services import demo_finder
 from app.services.buy import BuyError, build_buy, confirm
 from app.services.sell import build_sell, sell_setup
 from app.services import search as search_service
+from app.services.live_accuracy import WINDOWS as LIVE_WINDOWS, LiveAccuracy
 from app.services.stats import Stats
 from app.services import token as token_service
 from app.services.portfolio import build_report
@@ -71,6 +72,7 @@ async def refresh_examples_forever(hours: float) -> None:
 async def lifespan(_: FastAPI):
     state["cache"] = TTLCache(data_dir() / "cache.sqlite")
     state["stats"] = Stats(data_dir() / "stats.sqlite")
+    state["live"] = LiveAccuracy(data_dir() / "stats.sqlite")
     hours = examples_refresh_hours()
     task = asyncio.create_task(refresh_examples_forever(hours)) if hours > 0 else None
     yield
@@ -78,6 +80,7 @@ async def lifespan(_: FastAPI):
         task.cancel()
     state["cache"].close()
     state["stats"].close()
+    state["live"].close()
 
 
 app = FastAPI(title="TrueExit API", version="0.1.0", lifespan=lifespan)
@@ -149,6 +152,17 @@ async def _run(label: str, fn, *args):
         raise HTTPException(502, "CoinGecko request failed, try again in a minute.") from e
 
 
+def _log_live(report: object) -> None:
+    """Keep the report's model-vs-Jupiter checks for the live accuracy numbers; never fails a request."""
+    live = state.get("live")
+    if live is None or report is None:
+        return
+    try:
+        live.record(report)
+    except Exception:
+        log.exception("live accuracy record failed")
+
+
 @app.get("/api/resolve/{address}", response_model=Resolved)
 async def resolve(address: str = Path(description="Solana wallet or token mint address")) -> Resolved:
     """Tell a token mint from a wallet, so one input box can take either."""
@@ -174,6 +188,7 @@ async def token_check(
     m = report.meta
     log.info("check %s $%.0f: coingecko %d calls + %d cached, jupiter %d, %d ms",
              mint, usd, m.coingecko_calls, m.coingecko_cache_hits, m.jupiter_calls, m.duration_ms)
+    _log_live(report)
     return report
 
 
@@ -187,6 +202,7 @@ async def token_sell(
     quote = await _run(f"sell {mint}", token_service.sell_quote, mint, amount)
     if quote is None:
         raise HTTPException(404, "No pool can buy this token for SOL or stablecoins.")
+    _log_live(quote)
     return quote
 
 
@@ -197,6 +213,7 @@ async def token_verify(mint: str = Path(description="Token mint address")) -> Ve
     v = await _run(f"verify {mint}", token_service.verify, mint)
     if v is None:
         raise HTTPException(404, "No pool can buy this token for SOL or stablecoins, so there is nothing to verify.")
+    _log_live(v)
     return v
 
 
@@ -215,6 +232,7 @@ async def portfolio(wallet: str = Path(description="Solana wallet address")) -> 
         state["stats"].record(wallet, report.paper_usd, report.receive_usd)
     except Exception:
         log.exception("stats record failed")
+    _log_live(report)
     return report
 
 
@@ -245,6 +263,16 @@ def accuracy() -> dict:
         return json.loads(ACCURACY_FILE.read_text())
     except (OSError, ValueError) as e:
         raise HTTPException(404, "No accuracy run has been published yet.") from e
+
+
+@app.get("/api/accuracy/live")
+def accuracy_live(window: str = Query("24h", description="24h, 7d or all")) -> dict:
+    """Our pool model against the Jupiter quotes taken while serving real requests: share
+    inside our range and |error| median / p90 over the window. Percentages stay null until
+    there are enough checks."""
+    if window not in LIVE_WINDOWS:
+        raise HTTPException(422, "window must be 24h, 7d or all")
+    return state["live"].summary(window)
 
 
 # --- Solana Actions (Blink): "Check before you buy" ------------------------------

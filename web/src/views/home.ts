@@ -40,6 +40,7 @@ export function renderHome(view: HTMLElement): void {
         </p>
       </div>
       <p class="mt-8 hidden max-w-xl text-sm text-muted" data-stats></p>
+      <p class="mt-3 hidden max-w-xl text-sm text-muted" data-live-accuracy></p>
     </div>
     <div class="reveal flex min-w-0 flex-col gap-10">
     <div data-live>${liveSkeleton()}</div>
@@ -56,6 +57,7 @@ export function renderHome(view: HTMLElement): void {
   void loadExamples(view);
   void loadLive(view);
   void loadStats(view);
+  void loadLiveAccuracy(view);
 }
 
 const LIVE_USD = 5_000;
@@ -109,6 +111,28 @@ async function loadStats(view: HTMLElement): Promise<void> {
     el.classList.remove("hidden");
   } catch {
     /* the counter is optional */
+  }
+}
+
+const LIVE_WINDOW_TEXT = { "24h": "in the last 24 hours", "7d": "in the last 7 days", all: "so far" } as const;
+
+/** "Live: N checks against Jupiter in the last 24 hours · X% inside our range · median error Y%",
+ *  from the shortest window with enough checks; hidden until there are enough. */
+async function loadLiveAccuracy(view: HTMLElement): Promise<void> {
+  const el = view.querySelector<HTMLElement>("[data-live-accuracy]");
+  if (!el) return;
+  try {
+    for (const w of ["24h", "7d", "all"] as const) {
+      const a = await api.accuracyLive(w);
+      if (a.in_range_pct == null || a.median_abs_err_pct == null) continue;
+      el.innerHTML = `<span class="text-ink-2">Live:</span> <span class="num text-ink-2">${a.checks.toLocaleString("en-US")}</span> checks against Jupiter ${LIVE_WINDOW_TEXT[w]}, on ${a.tokens} ${a.tokens === 1 ? "token" : "tokens"} ·
+        <span class="num text-ink-2">${pct(a.in_range_pct, 0)}</span> inside our range · median error <span class="num text-ink-2">${pct(a.median_abs_err_pct, 2)}</span>.
+        <a class="link" href="/methodology#live" data-nav>How it's counted</a>`;
+      el.classList.remove("hidden");
+      return;
+    }
+  } catch {
+    /* the line is optional */
   }
 }
 

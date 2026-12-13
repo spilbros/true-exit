@@ -52,6 +52,8 @@ Median range width is 3.5%. Earlier on 13 Dec the median error dropped from 0.30
 
 The same check runs live on any token page (*Verify against Jupiter*, `GET /api/token/{mint}/verify`): $100, $1K, $5K and $20K through the model next to Jupiter's quote for the same tokens, with Jupiter's route. Breakdown by pool type and confidence, the largest misses, and every row: [methodology page](https://trueexit.bucovskij.xyz/methodology), raw data in [`backend/app/accuracy/latest.json`](backend/app/accuracy/latest.json).
 
+**Live checks.** The run above is fixed in time; the product also keeps score continuously. Every model-vs-Jupiter comparison a real request already makes (wallet positions, the sell slider, token round trips, the *Verify against Jupiter* button) is stored in SQLite, one per token, size band and hour, and scored the same way: the raw model before any Jupiter adjustment. `GET /api/accuracy/live?window=24h|7d|all` returns the share inside our range and the median / p90 absolute error; the homepage and the "Live checks" section of `/methodology` show it, with no percentage until there are 10 checks ([`backend/app/services/live_accuracy.py`](backend/app/services/live_accuracy.py)).
+
 ## How CoinGecko API is used
 
 CoinGecko's onchain (GeckoTerminal) data is the input to the exit model: without pool balances there is nothing to compute. All calls go through one async client ([`backend/app/clients/coingecko.py`](backend/app/clients/coingecko.py)) with a SQLite TTL cache and a per-request call counter, reported in every API response's `meta`.

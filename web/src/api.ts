@@ -244,6 +244,20 @@ export interface SearchResults {
   hits: SearchHit[];
 }
 
+/** Our raw pool model vs Jupiter quotes taken while serving real requests. */
+export interface LiveAccuracySummary {
+  checks: number;
+  in_range_pct: number | null; // null until there are min_checks
+  median_abs_err_pct: number | null;
+  p90_abs_err_pct: number | null;
+}
+export interface LiveAccuracy extends LiveAccuracySummary {
+  window: "24h" | "7d" | "all";
+  started_at: number | null; // unix seconds of the first check ever
+  tokens: number;
+  min_checks: number;
+  by_kind: { sell: LiveAccuracySummary; round_trip: LiveAccuracySummary };
+}
 export interface UsageStats {
   wallets: number;
   checks: number;
@@ -402,6 +416,8 @@ async function getOnce<T>(path: string, signal?: AbortSignal): Promise<T> {
 export const api = {
   accuracy: (signal?: AbortSignal) => get<Accuracy>("/api/accuracy", signal),
   stats: () => get<UsageStats>("/api/stats"),
+  accuracyLive: (window: "24h" | "7d" | "all", signal?: AbortSignal) =>
+    get<LiveAccuracy>(`/api/accuracy/live?window=${window}`, signal),
   examples: () => get<Examples>("/api/examples"),
   resolve: (address: string) => get<Resolved>(`/api/resolve/${encodeURIComponent(address)}`),
   search: (q: string) => get<SearchResults>(`/api/search?q=${encodeURIComponent(q)}`),

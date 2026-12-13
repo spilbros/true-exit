@@ -1,4 +1,4 @@
-import { ApiError, api, type Accuracy, type AccuracyEdge, type AccuracyMajor, type AccuracyRow, type AccuracyStats } from "../api";
+import { ApiError, api, type Accuracy, type AccuracyEdge, type AccuracyMajor, type AccuracyRow, type AccuracyStats, type LiveAccuracy } from "../api";
 import { esc, signedPct, pct, usd } from "../format";
 
 const sizeLabel = (v: number) => (v >= 1e6 ? `$${v / 1e6}M` : v >= 1000 ? `$${v / 1000}K` : `$${v}`);
@@ -45,6 +45,7 @@ export function renderMethodology(view: HTMLElement): () => void {
     <nav class="hidden lg:block" aria-label="On this page">
       <ol class="sticky top-8 space-y-2 text-sm text-muted">
         <li><a class="link text-muted" href="#accuracy">Accuracy</a></li>
+        <li><a class="link text-muted" href="#live">Live checks</a></li>
         <li><a class="link text-muted" href="#model">How an exit is estimated</a></li>
         <li><a class="link text-muted" href="#risk">Risk checks</a></li>
         <li><a class="link text-muted" href="#sources">Data sources</a></li>
@@ -67,6 +68,9 @@ export function renderMethodology(view: HTMLElement): () => void {
       <section id="accuracy" class="mt-14 scroll-mt-8" data-accuracy>
         <div class="skeleton h-40"></div>
       </section>
+      <section id="live" class="mt-16 scroll-mt-8" data-live-accuracy>
+        <div class="skeleton h-32"></div>
+      </section>
       ${modelSection()}
       ${riskSection()}
       ${sourcesSection()}
@@ -87,7 +91,36 @@ export function renderMethodology(view: HTMLElement): () => void {
         e instanceof ApiError ? e.message : "Couldn't load the accuracy run.",
       )}</p>`;
     });
+  Promise.all([api.accuracyLive("24h", ctrl.signal), api.accuracyLive("all", ctrl.signal)])
+    .then(([day, all]) => renderLive(view.querySelector("[data-live-accuracy]")!, day, all))
+    .catch(() => {
+      if (!ctrl.signal.aborted) view.querySelector("[data-live-accuracy]")!.innerHTML = "";
+    });
   return () => ctrl.abort();
+}
+
+function liveTiles(a: LiveAccuracy, when: string): string {
+  if (a.in_range_pct == null || a.median_abs_err_pct == null || a.p90_abs_err_pct == null)
+    return `<p class="mt-4 text-sm text-muted">${when}: ${a.checks} ${a.checks === 1 ? "check" : "checks"} so far. We show percentages from ${a.min_checks} checks on.</p>`;
+  return `<p class="label mt-8">${when}</p>
+    <dl class="mt-3 grid grid-cols-2 gap-px overflow-hidden rounded-[var(--radius-panel)] border border-rule bg-rule lg:grid-cols-4">
+      ${stat("Jupiter inside our range", pct(a.in_range_pct, 0), `of ${a.checks.toLocaleString("en-US")} checks`)}
+      ${stat("Typical error", pct(a.median_abs_err_pct, 2), "median distance from Jupiter")}
+      ${stat("90% of checks within", pct(a.p90_abs_err_pct, 1), "of Jupiter, either way")}
+      ${stat("Tokens", a.tokens.toLocaleString("en-US"), "different tokens checked")}
+    </dl>`;
+}
+
+function renderLive(box: HTMLElement, day: LiveAccuracy, all: LiveAccuracy): void {
+  const start = all.started_at
+    ? new Date(all.started_at * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
+    : null;
+  box.innerHTML = `
+    <h2 class="font-display text-2xl font-semibold">Live checks</h2>
+    <p class="mt-3 text-ink-2">The run above is a one-off. This one never stops: every time someone opens a wallet or token, moves the sell slider or presses <em>Verify against Jupiter</em>, we already compare our pool model with Jupiter's live quote for the same amount. Each comparison is kept here, scored the same way as the run above (the model before we swap in Jupiter's figure), whether it went well or not. One check per token, size band and hour, so a popular token can't drown out the rest. Wallet sells and token-page round trips (buy, then sell back) are counted together.</p>
+    ${!start ? `<p class="mt-4 text-sm text-muted">Live checks start with the next report anyone opens.</p>`
+      : all.checks === day.checks ? liveTiles(all, `Since ${start}`)
+      : `${liveTiles(day, "Last 24 hours")}${liveTiles(all, `Since ${start}`)}`}`;
 }
 
 function renderAccuracy(box: HTMLElement, a: Accuracy): void {
