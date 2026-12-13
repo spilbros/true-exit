@@ -237,6 +237,16 @@ class TokenSummary(BaseModel):
     geckoterminal_url: str
 
 
+class ExitableCap(BaseModel):
+    """Market cap next to how much of it the pools could pay out today (CoinGecko cap, our curve)."""
+
+    cap_usd: float
+    cap_kind: Literal["market cap", "FDV"]  # FDV when CoinGecko has no verified market cap
+    max_loss_pct: float  # the loss budget the exitable amount is measured at
+    exitable_usd: float  # paper value of the largest sell within that loss
+    share: float  # exitable / cap
+
+
 class JupiterOnly(BaseModel):
     """A round trip quoted by Jupiter alone, for a token no pool we model can sell."""
     on_bonding_curve: bool  # still on a launchpad curve (pump.fun): no pool yet
@@ -255,6 +265,7 @@ class TradeCheckReport(BaseModel):
     flags: list[Flag]
     checks: dict[str, Literal["ok", "flagged", "unavailable"]]
     meta: ReportMeta
+    exitable: ExitableCap | None = None  # None: no market cap or FDV, or no pools
 
 
 class SellQuote(BaseModel):

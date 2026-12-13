@@ -46,6 +46,13 @@ export interface LiquidityPull {
   receive_without_usd: number;
   drop_pct: number;
 }
+export interface ExitableCap {
+  cap_usd: number;
+  cap_kind: "market cap" | "FDV";
+  max_loss_pct: number;
+  exitable_usd: number;
+  share: number;
+}
 export interface JupiterCheck {
   quote_usd: number | null;
   model_usd: number;
@@ -205,6 +212,7 @@ export interface TradeCheckReport {
   flags: Flag[];
   checks: Record<string, CheckStatus>;
   meta: ReportMeta;
+  exitable?: ExitableCap | null;
 }
 export interface VerifyRow {
   size_usd: number;

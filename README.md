@@ -52,6 +52,8 @@ Median range width is 3.5%. Earlier on 13 Dec the median error dropped from 0.30
 
 The same check runs live on any token page (*Verify against Jupiter*, `GET /api/token/{mint}/verify`): $100, $1K, $5K and $20K through the model next to Jupiter's quote for the same tokens, with Jupiter's route. Breakdown by pool type and confidence, the largest misses, and every row: [methodology page](https://trueexit.bucovskij.xyz/methodology), raw data in [`backend/app/accuracy/latest.json`](backend/app/accuracy/latest.json).
 
+**Market cap vs what the pools can pay.** Token pages show CoinGecko's market cap (or FDV, labelled, when there's no verified cap) next to the largest single sell within a 5% loss from our curve: *FDV $1.3M · the pools could pay out about $2.1K of it (0.2%)*. No extra API calls: both come from `tokens/{mint}` and the pool data already loaded.
+
 **If the biggest pool were pulled.** Every position and pre-trade check also runs a stress scenario: the same sell through the pool model without the pool holding the most liquidity (`core/stress.py`), shown with that pool's LP lock status from CoinGecko's `locked_liquidity_percentage` (daily; "unknown" when missing). A single pool reads "no way out".
 
 **Live checks.** The run above is fixed in time; the product also keeps score continuously. Every model-vs-Jupiter comparison a real request already makes (wallet positions, the sell slider, token round trips, the *Verify against Jupiter* button) is stored in SQLite, one per token, size band and hour, and scored the same way: the raw model before any Jupiter adjustment. `GET /api/accuracy/live?window=24h|7d|all` returns the share inside our range and the median / p90 absolute error; the homepage and the "Live checks" section of `/methodology` show it, with no percentage until there are 10 checks ([`backend/app/services/live_accuracy.py`](backend/app/services/live_accuracy.py)).
@@ -63,7 +65,7 @@ CoinGecko's onchain (GeckoTerminal) data is the input to the exit model: without
 | Endpoint (`/api/v3/onchain/...`) | What it drives | Cache |
 |---|---|---|
 | `wallets/{wallet}/balances?networks=solana` | The holdings in a wallet report | 60 s |
-| `networks/solana/tokens/{mint}` | Market price, 24h volume, total liquidity of a token and of pair tokens in two-step exits | 60 s |
+| `networks/solana/tokens/{mint}` | Market price, 24h volume, total liquidity of a token and of pair tokens in two-step exits; `market_cap_usd` / `fdv_usd` for market cap vs exitable | 60 s |
 | `networks/solana/tokens/{mint}/pools` | Every pool a token trades in, its DEX, fee in the name, 24h volume | 60 s |
 | `networks/solana/pools/multi/{pools}?include=dex&include_composition=true` | Token balances on both sides of each pool: the reserves for every pool we don't read on-chain; `locked_liquidity_percentage` for the biggest-pool-pulled scenario | 60 s |
 | `search/pools?query=…&network=solana&include=base_token,quote_token` | Symbol search: every token matching the name, summed over its pools and ranked by 24h volume so copycats sink | 10 min |

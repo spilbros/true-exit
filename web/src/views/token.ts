@@ -212,7 +212,19 @@ function header(r: TradeCheckReport): string {
       <span>24h volume <span class="num text-ink-2">${t.volume_24h_usd != null ? usd(t.volume_24h_usd, { compact: true }) : "—"}</span></span>
       <a class="link" href="${esc(t.geckoterminal_url)}" target="_blank" rel="noopener">chart on GeckoTerminal</a>
       <span class="text-faint" title="Pool list, balances, 24h volume, holders and token info come from the CoinGecko API; classic pools are also read live on Solana">data via CoinGecko</span>
-    </p>`;
+    </p>
+    ${exitableLine(r)}`;
+}
+
+/** "Market cap $12.4M · the pools could pay out about $380K of it (3%) at ≤5% loss". */
+function exitableLine(r: TradeCheckReport): string {
+  const e = r.exitable;
+  if (!e || STABLECOINS.has(r.token.mint)) return "";
+  const share = e.share * 100;
+  return `<p class="mt-3 max-w-3xl text-ink-2" title="Screens show ${e.cap_kind === "FDV" ? "FDV (fully diluted value: every token at today's price)" : "market cap"}. This is how much of it the pools can actually pay out today: the largest single sell that loses at most ${e.max_loss_pct}%, from the same curve as the rest of this page.">
+    ${e.cap_kind === "FDV" ? "FDV" : "Market cap"} <span class="num text-ink">${usd(e.cap_usd, { compact: true })}</span> <span class="text-xs text-faint">(CoinGecko)</span> ·
+    the pools could pay out about <span class="num text-ink">${usd(e.exitable_usd, { compact: true })}</span> of it
+    (<span class="num ${share < 1 ? "loss" : share < 5 ? "warn" : "text-ink-2"}">${share < 0.1 ? "under 0.1%" : pct(share, share < 10 ? 1 : 0)}</span>) at ≤${e.max_loss_pct}% loss.</p>`;
 }
 
 /** No pool we model: say why in plain words, and what Jupiter quotes instead. */

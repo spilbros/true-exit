@@ -20,10 +20,12 @@ from app.core.position import pool_views
 from app.core.stress import biggest_pool_pulled
 from app.core.trade import analyse_trade
 from app.schemas import (
+    ExitableCap,
     Flag,
     JupiterCheck,
     JupiterRoundTrip,
     JupiterOnly,
+    MaxSell,
     Verification,
     VerifyRow,
     range_position,
@@ -166,6 +168,23 @@ def exit_leg(entry_loss_pct: float, round_trip_pct: float) -> float:
     return (1 - (1 - round_trip_pct / 100) / kept_in) * 100 if kept_in > 0 else round_trip_pct
 
 
+EXITABLE_LOSS_PCT = 5.0
+
+
+def exitable_cap(attrs: dict, max_position: list[MaxSell]) -> ExitableCap | None:
+    """CoinGecko's market cap (or FDV when there's no verified cap) next to the largest
+    sell our curve says loses at most EXITABLE_LOSS_PCT. None without a cap or a curve."""
+    cap, kind = _f(attrs.get("market_cap_usd")), "market cap"
+    if not cap:
+        cap, kind = _f(attrs.get("fdv_usd")), "FDV"
+    limit = next((m for m in max_position if m.max_loss_pct == EXITABLE_LOSS_PCT), None)
+    if not cap or cap <= 0 or limit is None:
+        return None
+    exitable = min(limit.sell_usd, cap)
+    return ExitableCap(cap_usd=cap, cap_kind=kind, max_loss_pct=EXITABLE_LOSS_PCT,
+                       exitable_usd=exitable, share=exitable / cap)
+
+
 async def trade_check(
     cg: CoinGeckoClient, jup: JupiterClient, mint: str, usd: float, rpc: SolanaRPC | None = None
 ) -> TradeCheckReport:
@@ -222,6 +241,7 @@ async def trade_check(
             solscan_url=SOLSCAN_TOKEN + mint, geckoterminal_url=GECKOTERMINAL_TOKEN + mint,
         ),
         check=check, jupiter=jupiter, pools=views, flags=ctx.flags, checks=ctx.risk.checks,
+        exitable=exitable_cap(t, check.max_position) if check else None,
         jupiter_only=await _jupiter_only(cg, jup, mint, usd, decimals) if check is None else None,
         meta=_meta(cg, jup, started, now),
     )
