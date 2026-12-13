@@ -133,7 +133,7 @@ export function poolTable(all: PoolView[], shareLabel: string): string {
       <th class="py-2 pr-4 font-normal">Pool</th>
       <th class="py-2 pr-4 text-right font-normal">Liquidity</th>
       <th class="py-2 pr-4 text-right font-normal">Fee</th>
-      <th class="py-2 pr-4 text-right font-normal">${esc(shareLabel)}</th>
+      <th class="py-2 pr-4 text-right font-normal" title="Share of your sell this pool takes when it is split the way a router would">${esc(shareLabel)}</th>
       <th class="py-2 font-normal">Model</th>
     </tr></thead>
     <tbody>${pools
@@ -143,10 +143,10 @@ export function poolTable(all: PoolView[], shareLabel: string): string {
         <td class="num py-2 pr-4 text-right">${usd(p.liquidity_usd, { compact: true })}</td>
         <td class="num py-2 pr-4 text-right" title="Fee source: ${esc(p.fee_source)}">${pct(p.fee_pct, 2)}</td>
         <td class="num py-2 pr-4 text-right">${pct(p.share_of_exit * 100, 0)}</td>
-        <td class="py-2 text-muted">${p.model === "constant-product" ? "exact" : "approx."}${p.two_hop ? " · two-hop" : ""}</td>
+        <td class="py-2 text-muted">${p.model === "constant-product" ? `<span title="A classic x·y=k pool: the swap formula gives the exact payout for its current balances">exact</span>` : `<span title="A concentrated-liquidity pool: read tick by tick or bin by bin where we can, otherwise estimated from its balances">approx.</span>`}${p.two_hop ? ` · <span title="Pays in another token (not SOL or USDC), which then has to be swapped again: two swaps, two fees">two-hop</span>` : ""}</td>
       </tr>`,
       )
-      .join("")}</tbody></table><p class="mt-2 text-xs text-faint">Pools, liquidity and fees via CoinGecko (GeckoTerminal); classic and Orca / Raydium CLMM pools re-read live on Solana.</p>${hidden ? `<p class="mt-2 text-xs text-faint">${hidden} ${hidden === 1 ? "pool" : "pools"} under ${usd(DUST_POOL_USD)} that ${hidden === 1 ? "takes" : "take"} no share of the sell ${hidden === 1 ? "is" : "are"} hidden.</p>` : ""}</div>`;
+      .join("")}</tbody></table><p class="mt-2 text-xs text-faint">Pools, liquidity and fees via CoinGecko (GeckoTerminal); Raydium, PumpSwap, Orca and Meteora DLMM pools re-read live on Solana.</p>${hidden ? `<p class="mt-2 text-xs text-faint">${hidden} ${hidden === 1 ? "pool" : "pools"} under ${usd(DUST_POOL_USD)} that ${hidden === 1 ? "takes" : "take"} no share of the sell ${hidden === 1 ? "is" : "are"} hidden.</p>` : ""}</div>`;
 }
 
 export function skeleton(lines: string[]): string {
