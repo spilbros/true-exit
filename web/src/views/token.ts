@@ -48,6 +48,10 @@ export function renderToken(view: HTMLElement, mint: string): Cleanup {
     ctl?.abort();
     ctl = new AbortController();
     history.replaceState(null, "", `/token/${mint}?usd=${amount}`);
+    // The preset matching the size shows as selected, whether it came from a click or the URL.
+    view.querySelectorAll<HTMLButtonElement>("[data-preset]").forEach((b) =>
+      b.setAttribute("aria-pressed", String(Number(b.dataset.preset) === amount)),
+    );
     body.setAttribute("aria-busy", "true");
     body.style.opacity = body.innerHTML ? "0.55" : "1";
     if (!body.innerHTML)
@@ -266,7 +270,7 @@ function result(r: TradeCheckReport): string {
       </div>
       <div class="border-t border-rule py-4 sm:border-t-0 sm:pl-6">
         <dt class="label" title="Jupiter's live quotes: buy with USDC, then sell those tokens back to USDC.">Jupiter, same round trip</dt>
-        <dd class="num mt-1 text-xl text-ink">${j?.round_trip_pct != null ? lossText(j.round_trip_pct, true) : `<span class="chip chip-loss">no route on Jupiter</span>`}</dd>
+        <dd class="num mt-1 text-xl ${j?.round_trip_pct != null ? sev(j.round_trip_pct) : "text-ink"}">${j?.round_trip_pct != null ? lossText(j.round_trip_pct, true) : `<span class="chip chip-loss">no route on Jupiter</span>`}</dd>
         ${j?.sell_usd != null ? `<dd class="mt-1 text-sm text-muted">Sells back for <span class="num">${cents(j.sell_usd)}</span> vs our model's <span class="num">${cents(j.model_sell_usd ?? c.sell_back_usd)}</span>: <span class="num ${j.flagged ? "loss" : ""}">${gapText(j.diff_pct)}</span>. ${rangeChip(j.vs_range)}</dd>` : ""}
         ${c.jupiter_adjusted ? `<dd class="mt-1 text-xs text-muted">The headline above uses Jupiter's figure, the more cautious of the two.</dd>` : ""}
       </div>

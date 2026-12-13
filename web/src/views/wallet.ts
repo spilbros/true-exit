@@ -276,7 +276,7 @@ function row(h: Holding): string {
           : `${confidenceChip(h.exit!.confidence, [], true)}${flagCount ? ` <span class="chip chip-${real.some((f) => f.severity === "high") ? "high" : "medium"}"${notes ? ` title="Plus ${notes} ${notes === 1 ? "note" : "notes"} that ${notes === 1 ? "isn't a" : "aren't"} risk ${notes === 1 ? "flag" : "flags"}"` : ""}>${flagCount} flag${flagCount > 1 ? "s" : ""}</span>` : ""}`;
   const inner = `
     <span class="flex min-w-0 items-baseline gap-2">
-      <span class="truncate font-medium text-ink">${esc(h.symbol)}</span>
+      <span class="shrink-0 whitespace-nowrap font-medium text-ink">${esc(h.symbol)}</span>
       ${h.name && h.name.toLowerCase() !== h.symbol.toLowerCase() ? `<span class="hidden truncate text-sm text-faint sm:inline">${esc(h.name)}</span>` : ""}
     </span>
     <span class="num whitespace-nowrap text-right text-sm sm:text-base">${usd(h.paper_usd)}</span>

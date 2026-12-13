@@ -127,7 +127,11 @@ export function checkGrid(checks: Record<string, CheckStatus>): string {
 const DUST_POOL_USD = 1_000;
 
 export function poolTable(all: PoolView[], shareLabel: string): string {
-  const pools = all.filter((p) => p.share_of_exit >= 0.005 || p.liquidity_usd >= DUST_POOL_USD);
+  // Pools that take the sell first, then by size: a deep pool the sell never reaches
+  // (SOL's USDC/USDT pool) shouldn't head the table.
+  const pools = all
+    .filter((p) => p.share_of_exit >= 0.005 || p.liquidity_usd >= DUST_POOL_USD)
+    .sort((a, b) => b.share_of_exit - a.share_of_exit || b.liquidity_usd - a.liquidity_usd);
   const hidden = all.length - pools.length;
   if (!pools.length) return "";
   return `<div class="overflow-x-auto"><table class="w-full text-sm">
@@ -185,11 +189,12 @@ export const SAFE_BUDGETS = [1, 3, 5] as const;
 export type SafeBudget = (typeof SAFE_BUDGETS)[number];
 export const safePref = {
   get(): SafeBudget {
-    const v = Number(localStorage.getItem("safeBudget"));
+    // Per browsing session: a 1% picked on one token yesterday shouldn't greet the next.
+    const v = Number(sessionStorage.getItem("safeBudget"));
     return (SAFE_BUDGETS as readonly number[]).includes(v) ? (v as SafeBudget) : 3;
   },
   set(v: SafeBudget): void {
-    localStorage.setItem("safeBudget", String(v));
+    sessionStorage.setItem("safeBudget", String(v));
   },
 };
 
