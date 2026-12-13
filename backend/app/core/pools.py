@@ -291,6 +291,16 @@ def _onchain_book(b: BuiltPool, r, token_is_base: bool) -> BuiltPool:
         bids, bid_bins = [(1 / p, x) for p, x, _, _ in above], above
         asks, ask_bins = [(1 / p, y) for p, _, y, _ in below], below
         spot, tok, quote = 1 / bins[a][0], r.quote, r.base
+    # The active bin's price is a mid only when it holds both sides. When it holds one,
+    # the nearest level on the other side can sit several bins away: the price a seller
+    # meets is the best bid, so the spot is the middle of the best bid and best ask
+    # (OPCAT, 13 Dec 2026: the active bin 4% above what a seller could get set the price).
+    best_bid = max((p for p, q in bids if q > 0), default=0.0)
+    best_ask = min((p for p, t in asks if t > 0), default=0.0)
+    if best_bid and best_ask:
+        spot = math.sqrt(best_bid * best_ask)
+    elif best_bid or best_ask:
+        spot = best_bid or best_ask
     fee = r.fee if r.fee is not None else b.pool.fee
     if r.fee_curve:
         fee = level_fee(r.fee_curve, bins[a][3])
@@ -507,10 +517,14 @@ def reconcile_prices(
     market_price_usd: float | None,
     dead_factor: float = DEAD_POOL_PRICE_FACTOR,
 ) -> list[BuiltPool]:
-    """Drop dead pools and re-centre live ones on the market price.
+    """Drop dead pools and re-centre live snapshot ones on the market price.
 
     Falls back to the liquidity-weighted median pool price when CoinGecko has no
-    market price for the token.
+    market price for the token. A pool read on-chain against SOL/USDC/USDT or a vetted
+    pair token (priced fresh) keeps its own price: that is the state a swap meets, gaps
+    between pools included (OPCAT, 13 Dec 2026: moving the main PumpSwap/PUMP pool onto
+    two small DLMM pools' price made every sell 3.7% too rich). Snapshots and pools paired
+    with an unvetted token are re-centred, since their price carries a snapshot's lag.
     """
     usable = [b for b in pools if b.pool.token_reserve > 0 and b.pool.quote_reserve > 0]
     ref = market_price_usd if market_price_usd and market_price_usd > 0 else liquidity_weighted_median_price(usable)
@@ -521,7 +535,8 @@ def reconcile_prices(
         ratio = b.spot_price_usd / ref
         if not 1 / dead_factor <= ratio <= dead_factor:
             continue
-        out.append(replace(b, pool=_recentre(b.pool, ref), price_drift=ratio - 1))
+        live = b.onchain and b.via in EXIT_MINTS
+        out.append(replace(b, pool=b.pool if live else _recentre(b.pool, ref), price_drift=ratio - 1))
     return out
 
 
