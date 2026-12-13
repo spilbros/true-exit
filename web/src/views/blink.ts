@@ -145,7 +145,9 @@ function draw(card: HTMLElement, a: Action, signal: AbortSignal): void {
         .join("")}
       <p class="mt-3 hidden text-sm text-ink-2" data-status aria-live="polite"></p>
       <p class="mt-3 hidden text-sm loss" data-err role="alert"></p>
-      ${a.type === "completed" ? "" : `<p class="mt-3 text-xs text-muted">${connected ? `Wallet ${esc(connected.wallet.name)} · ${esc(connected.account.address.slice(0, 4))}…${esc(connected.account.address.slice(-4))}` : "Buying or selling asks your wallet to connect and sign."}</p>`}
+      ${a.type === "completed" ? "" : connected
+        ? `<p class="mt-3 text-xs text-muted">Wallet ${esc(connected.wallet.name)} · ${esc(connected.account.address.slice(0, 4))}…${esc(connected.account.address.slice(-4))}</p>`
+        : `<div class="mt-3 flex flex-wrap items-center gap-3 text-xs text-muted"><button type="button" class="btn btn-ghost px-3 py-1.5 text-xs" data-connect>Connect wallet</button><span>Checks need no wallet. Buying or selling asks your wallet to sign.</span></div>`}
     </div>`;
 
   const err = card.querySelector<HTMLElement>("[data-err]")!;
@@ -201,6 +203,26 @@ function draw(card: HTMLElement, a: Action, signal: AbortSignal): void {
       el?.removeAttribute("aria-busy");
     }
   };
+  card.querySelector<HTMLButtonElement>("[data-connect]")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    err.classList.add("hidden");
+    const wallet = solanaWallets()[0];
+    if (!wallet) {
+      err.textContent = "No Solana wallet found in this browser. Install Phantom, Solflare or Backpack to sign.";
+      err.classList.remove("hidden");
+      return;
+    }
+    btn.setAttribute("aria-busy", "true");
+    try {
+      connected = await connect(wallet);
+      draw(card, a, signal);
+    } catch (x) {
+      err.textContent = x instanceof Error ? x.message : "The wallet didn't connect.";
+      err.classList.remove("hidden");
+    } finally {
+      btn.removeAttribute("aria-busy");
+    }
+  });
   card.querySelectorAll<HTMLButtonElement>("[data-i]").forEach((b) =>
     b.addEventListener("click", () => run(buttons[Number(b.dataset.i)], {}, b)),
   );
