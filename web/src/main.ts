@@ -93,7 +93,7 @@ function showHits(el: HTMLElement, list: SearchHit[], q: string): void {
       (h) => `<li><a href="/token/${h.mint}" data-nav class="flex items-baseline justify-between gap-4 rounded px-3 py-2 hover:bg-paper-3">
         <span class="min-w-0 truncate"><span class="font-medium text-ink">${esc(h.symbol)}</span>
           ${h.name && h.name.toLowerCase() !== h.symbol.toLowerCase() ? `<span class="text-ink-2">${esc(h.name)}</span>` : ""} <span class="num text-xs text-muted">${short(h.mint)}</span></span>
-        <span class="whitespace-nowrap num text-xs text-muted">${usd(h.volume_24h_usd, { compact: true })} traded 24h · ${usd(h.liquidity_usd, { compact: true })} in pools</span>
+        <span class="whitespace-nowrap num text-xs text-muted">${usd(h.volume_24h_usd, { compact: true })} traded 24h · ${h.liquidity_suspect ? `<span class="loss" title="Its pools report far more liquidity than its trading backs up: likely a copycat with a fake pool">liquidity looks fake</span>` : `${usd(h.liquidity_usd, { compact: true })} in pools`}</span>
       </a></li>`,
     )
     .join("");

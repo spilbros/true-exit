@@ -274,6 +274,7 @@ class SearchHit(BaseModel):
     liquidity_usd: float
     volume_24h_usd: float
     pools: int
+    liquidity_suspect: bool = False  # a pool's reported reserve no trading backs up (fake $1B "SOL")
 
 
 class SearchResults(BaseModel):

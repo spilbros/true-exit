@@ -43,3 +43,14 @@ def test_pair_tokens_only_when_they_match():
 
 def test_empty_body():
     assert rank_tokens("x", {}) == []
+
+
+def test_fake_liquidity_is_flagged():
+    body = {
+        "data": [_pool("wsol", "usdc", 33_000_000, 48_000_000), _pool("copy", "usdc", 2_200_000_000, 109_000)],
+        "included": [_tok("wsol", "So11", "SOL", "Wrapped SOL"), _tok("copy", "Ayi1", "SOL", "Solana"),
+                     _tok("usdc", "USDC111", "USDC", "USD Coin")],
+    }
+    hits = {h.mint: h for h in rank_tokens("sol", body)}
+    assert hits["Ayi1"].liquidity_suspect and not hits["So11"].liquidity_suspect
+    assert not any(h.liquidity_suspect for h in rank_tokens("bonk", BODY))  # under $1M: not judged

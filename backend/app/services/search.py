@@ -43,11 +43,26 @@ def rank_tokens(query: str, body: dict, limit: int = MAX_HITS) -> list[SearchHit
         agg.items(),
         key=lambda kv: (not (kv[1]["symbol"].lower() == q and kv[1]["vol"] >= 1000), -kv[1]["vol"], -kv[1]["liq"]),
     )
+    top = ranked[0][1] if ranked else None
     return [
         SearchHit(mint=m, symbol=h["symbol"], name=h["name"], liquidity_usd=round(h["liq"], 2),
-                  volume_24h_usd=round(h["vol"], 2), pools=h["pools"])
+                  volume_24h_usd=round(h["vol"], 2), pools=h["pools"],
+                  liquidity_suspect=_suspect(h, top))
         for m, h in ranked[:limit]
     ]
+
+
+def _suspect(h: dict, top: dict | None) -> bool:
+    """Reported liquidity that trading doesn't back: 10x the most traded match's while
+    trading less, or over 1,000x its own day's volume (13 Dec 2026, "SOL" search: copies
+    claiming $0.5-1.1B in one pool each, next to real wSOL's $17M)."""
+    if h["liq"] < SUSPECT_MIN_USD:
+        return False
+    over_top = top is not None and h is not top and h["liq"] > 10 * top["liq"] and h["vol"] < top["vol"]
+    return over_top or h["liq"] > 1_000 * max(h["vol"], 1.0)
+
+
+SUSPECT_MIN_USD = 1_000_000
 
 
 async def search(cg: CoinGeckoClient, query: str) -> SearchResults:

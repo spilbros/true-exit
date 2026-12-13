@@ -222,6 +222,7 @@ export interface SearchHit {
   liquidity_usd: number;
   volume_24h_usd: number;
   pools: number;
+  liquidity_suspect?: boolean;
 }
 export interface SearchResults {
   query: string;
