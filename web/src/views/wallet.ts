@@ -8,6 +8,7 @@ import {
   errorBox,
   retryable,
   flagList,
+  gapText,
   jupiterLine,
   jupiterSwapUrl,
   pullLine,
@@ -89,6 +90,23 @@ export function renderWallet(view: HTMLElement, wallet: string): Cleanup {
 
   function mountExit(panel: HTMLElement, h: Holding) {
     const exit = h.exit!;
+    // Exit plan: Jupiter's live quote for one piece (the card re-renders on budget changes, so delegate).
+    panel.addEventListener("click", async (ev) => {
+      const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>("[data-plan-quote]");
+      if (!btn) return;
+      const out = btn.closest("[data-plan]")?.querySelector<HTMLElement>("[data-plan-quote-out]");
+      if (!out) return;
+      out.innerHTML = `<span class="text-muted">Asking Jupiter…</span>`;
+      try {
+        const q = await api.sell(h.mint, Number(btn.dataset.planQuote));
+        const j = q.jupiter;
+        out.innerHTML = j?.quote_usd == null
+          ? `<span class="chip chip-loss">no route on Jupiter</span> for one piece right now.`
+          : `Jupiter pays <span class="num text-ink">${usd(j.quote_usd)}</span> for one piece of <span class="num">${usd(q.paper_usd)}</span> (our pool model <span class="num">${usd(j.model_usd)}</span>, ${gapText(j.diff_pct)}).`;
+      } catch (e) {
+        out.innerHTML = `<span class="text-muted">${esc(e instanceof ApiError ? e.message : "Couldn't reach Jupiter, try again.")}</span>`;
+      }
+    });
     const curve = exit.curve.map((p) => ({ x: p.sell_usd, y: p.loss_pct }));
     const chart = new SizeChart(
       panel.querySelector("canvas")!,
@@ -364,13 +382,13 @@ function detail(h: Holding, r: PortfolioReport): string {
 function planFor(h: Holding, budget: number): string {
   const plans = h.exit?.plans ?? (h.exit?.plan ? [h.exit.plan] : []);
   const p = plans.find((x) => x.budget_pct === budget);
-  return p ? planCard(p, h.mint) : "";
+  return p && h.exit ? planCard(p, h.mint, h.exit.price_usd) : "";
 }
 
 const SLOW_EXIT_DAYS = 7;
 
 /** Selling in pieces that each stay within the budget, paced by the token's daily volume. */
-function planCard(p: ExitPlan, mint: string): string {
+function planCard(p: ExitPlan, mint: string, price: number): string {
   const pace =
     p.days != null && p.daily_usd != null && p.volume_24h_usd != null
       ? ` At most <span class="num">${usd(p.daily_usd)}</span> a day (10% of its <span class="num">${usd(p.volume_24h_usd)}</span> traded in the last 24h): about <span class="num text-ink">${p.days} ${p.days === 1 ? "day" : "days"}</span>.`
@@ -384,9 +402,18 @@ function planCard(p: ExitPlan, mint: string): string {
     <h3 class="label">Exit plan at ≤${pct(p.budget_pct, 0)} per sell</h3>
     <p class="mt-2 text-sm text-ink-2"><span class="num text-ink">${p.sells}</span> sells of about <span class="num">${usd(p.chunk_usd)}</span>.${pace}</p>
     ${slow}
-    <p class="mt-2 text-sm text-ink-2">Selling it all now loses <span class="num loss">${usd(p.now_loss_usd)}</span>; the plan, about <span class="num text-ink">${usd(p.loss_usd)}</span>.</p>
-    <p class="mt-2 text-sm"><a class="link" href="/blink/sell/${esc(mint)}${budget}" data-nav>Sell the first piece from your wallet →</a></p>
-    <p class="mt-2 text-xs text-muted">Assumes traders refill the pools between your sells, which isn't guaranteed, and the price can move meanwhile. An estimate, not advice.</p>
+    <dl class="mt-3 grid grid-cols-3 gap-3 text-sm">
+      <div><dt class="text-xs text-muted">Sell it all now</dt><dd class="num loss">−${usd(p.now_loss_usd)}</dd></div>
+      <div><dt class="text-xs text-muted" title="Traders buy back between your sells and the pools refill to today's depth">Plan, pools refill</dt><dd class="num text-ink">−${usd(p.loss_usd)}</dd></div>
+      <div><dt class="text-xs text-muted" title="Nobody trades between your sells: each piece sells into what the last one left. Pools here move only with trades, so the pieces add up to one big sell.">Plan, no refill</dt><dd class="num loss">−${usd(p.now_loss_usd)}</dd></div>
+    </dl>
+    <p class="mt-2 text-xs text-muted">If nobody trades between your sells, splitting saves nothing: the pieces add up to the same loss as selling at once. The plan only helps as fast as traders refill the pools, which isn't guaranteed, and the price can move meanwhile.</p>
+    <div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+      <a class="btn btn-ghost px-3 py-1.5 text-sm" href="/blink/sell/${esc(mint)}${budget}" data-nav title="Builds a swap for one piece, signed in your own wallet">Sell piece 1 (${usd(p.chunk_usd)})</a>
+      <button type="button" class="link" data-plan-quote="${p.chunk_usd / price}">Check piece 1 on Jupiter</button>
+    </div>
+    <p class="mt-2 text-sm" data-plan-quote-out aria-live="polite"></p>
+    <p class="mt-2 text-xs text-muted">An estimate, not advice.</p>
   </div>`;
 }
 

@@ -43,3 +43,19 @@ def test_biggest_pool_removed_leaves_the_exact_constant_product_sell_on_the_rest
     assert r.receive_usd == pytest.approx(cp_out(4_000_000, 400_000, a), rel=1e-4)
     assert r.drop_pct == pytest.approx((1 - r.receive_without_usd / r.receive_usd) * 100)
     assert 0 < r.drop_pct < 100
+
+
+def test_pieces_without_refill_add_up_to_one_big_sell():
+    """Exit plan's 'no refill' case: on a constant-product pool, n pieces sold back to back
+    into the reserves the last one left get what one sell of the total gets (fee kept out
+    of the pool), so splitting saves nothing unless traders refill the pool in between."""
+    from app.core.exit_model import pool_output_usd
+
+    x, y, piece, n = 1_000_000.0, 100_000.0, 20_000.0, 10
+    total_at_once = pool_output_usd(built("p", x, y).pool, piece * n)
+    got = 0.0
+    for _ in range(n):
+        out = cp_out(x, y, piece)
+        got += out
+        x, y = x + piece * (1 - FEE), y - out
+    assert got == pytest.approx(total_at_once, rel=1e-9)
