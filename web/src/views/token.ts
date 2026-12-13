@@ -155,7 +155,7 @@ function renderSafe(box: HTMLElement, r: TradeCheckReport, use: (size: number) =
         <p class="max-w-md pb-2 text-2xl font-medium sm:text-3xl">${
           reachable
             ? `is the most you can buy and still get back out for under <span class="num">${budget}%</span> in total.`
-            : `Not even a $10 buy gets in and out for under <span class="num">${budget}%</span>${cheapest != null ? `: the cheapest round trip here costs <span class="num">${pct(cheapest)}</span>, mostly pool fees` : ""}.`
+            : `Not even a $10 buy gets in and out for under <span class="num">${budget}%</span>${cheapest != null ? `: the cheapest round trip here costs <span class="num">${pct(cheapest)}</span>, ${cheapest <= 3 * exitFeePct(r.pools) ? "mostly pool fees" : "mostly price impact: the pools are thin"}` : ""}.`
         }</p>
       </div>
       <div class="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted">
@@ -181,12 +181,26 @@ function header(r: TradeCheckReport): string {
   return `<p class="label">Token <a class="link num normal-case" href="${esc(t.solscan_url)}" target="_blank" rel="noopener">${esc(short(t.mint))}</a></p>
     <h1 class="mt-3 text-3xl font-semibold sm:text-4xl">${esc(t.symbol)}${t.name && t.name.toLowerCase() !== t.symbol.toLowerCase() ? ` <span class="text-xl font-normal text-muted">${esc(t.name)}</span>` : ""}</h1>
     <p class="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-sm text-muted">
-      <span>price <span class="num text-ink-2">${price(t.price_usd)}</span> ${priceSource(t.price_source)}</span>
-      <span>sellable liquidity <span class="num text-ink-2">${usd(t.exit_liquidity_usd, { compact: true })}</span></span>
+      ${t.price_usd != null ? `<span>price <span class="num text-ink-2">${price(t.price_usd)}</span> ${priceSource(t.price_source)}</span>` : `<span>No market price yet</span>`}
+      ${t.exit_liquidity_usd > 0 ? `<span>sellable liquidity <span class="num text-ink-2">${usd(t.exit_liquidity_usd, { compact: true })}</span></span>` : `<span>No liquidity to sell into</span>`}
       <span>24h volume <span class="num text-ink-2">${t.volume_24h_usd != null ? usd(t.volume_24h_usd, { compact: true }) : "—"}</span></span>
       <a class="link" href="${esc(t.geckoterminal_url)}" target="_blank" rel="noopener">chart on GeckoTerminal</a>
       <span class="text-faint" title="Pool list, balances, 24h volume, holders and token info come from the CoinGecko API; classic pools are also read live on Solana">data via CoinGecko</span>
     </p>`;
+}
+
+/** No pool we model: say why in plain words, and what Jupiter quotes instead. */
+function noPool(r: TradeCheckReport): string {
+  const o = r.jupiter_only;
+  const usdIn = o?.usd ?? 0;
+  const why = o?.on_bonding_curve
+    ? `${esc(r.token.symbol)} is still on its pump.fun bonding curve, so it hasn't moved to a trading pool yet. We model pools, not launchpad curves.`
+    : `No pool on Solana that we can read sells ${esc(r.token.symbol)} for SOL or stablecoins, so there is no exit for us to measure.`;
+  const quote = o?.sell_usd != null && o.round_trip_pct != null
+    ? `<p class="mt-3 text-ink-2">Jupiter's live quote${usdIn ? ` for <span class="num">${usd(usdIn)}</span>` : ""}: buying and selling straight back returns <span class="num">${usd(o.sell_usd)}</span>, a <span class="num ${sev(o.round_trip_pct)}">${pct(Math.max(o.round_trip_pct, 0))}</span> round trip. That is Jupiter's number alone; we can't check it.</p>`
+    : `<p class="mt-3 text-ink-2">Jupiter can't route a round trip in this token right now. If you bought, you might have no way back out.</p>`;
+  return `<div class="panel max-w-2xl p-6"><p class="text-ink">${why}</p>${quote}</div>
+      <div class="mt-8">${flagList(r.flags)}</div>`;
 }
 
 /** A buy bigger than every pool put together: the percentages above stop meaning much, say so plainly. */
@@ -204,10 +218,7 @@ function oversize(r: TradeCheckReport): string {
 
 function result(r: TradeCheckReport): string {
   const c = r.check;
-  if (!c) {
-    return `<div class="panel p-6"><p class="text-ink">No pool on Solana can sell you this token for SOL or stablecoins, so there is no exit to measure.</p></div>
-      <div class="mt-8">${flagList(r.flags)}</div>`;
-  }
+  if (!c) return noPool(r);
   const j = r.jupiter;
   return `
   <section class="reveal">
@@ -239,10 +250,10 @@ function result(r: TradeCheckReport): string {
       </div>
     </dl>
 
-    <div class="mt-8 flex flex-wrap items-center gap-3">
+    ${j?.sell_usd != null ? `<div class="mt-8 flex flex-wrap items-center gap-3">
       <a class="btn btn-ghost px-4 py-2 text-sm" href="${jupiterSwapUrl("buy", r.token.mint)}" target="_blank" rel="noopener">Buy on Jupiter ↗</a>
       <span class="text-xs text-muted">Opens jup.ag with ${r.token.mint === USDC ? "USDT" : "USDC"} → ${esc(r.token.symbol)}. Enter ${usd(c.usd)} there; you sign the swap yourself.</span>
-    </div>
+    </div>` : `<p class="mt-8 max-w-2xl text-sm text-ink-2">Jupiter can't route this token back to USDC right now. If you bought, you'd have no way back out through it.</p>`}
   </section>
 
   <section class="mt-14 grid gap-10 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">

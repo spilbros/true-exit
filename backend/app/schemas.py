@@ -204,10 +204,20 @@ class TokenSummary(BaseModel):
     geckoterminal_url: str
 
 
+class JupiterOnly(BaseModel):
+    """A round trip quoted by Jupiter alone, for a token no pool we model can sell."""
+    on_bonding_curve: bool  # still on a launchpad curve (pump.fun): no pool yet
+    usd: float
+    buy_tokens: float | None
+    sell_usd: float | None
+    round_trip_pct: float | None
+
+
 class TradeCheckReport(BaseModel):
     token: TokenSummary
     check: TradeCheck | None  # None: no pool can sell you this token
     jupiter: JupiterRoundTrip | None
+    jupiter_only: JupiterOnly | None = None  # set when check is None
     pools: list[PoolView]
     flags: list[Flag]
     checks: dict[str, Literal["ok", "flagged", "unavailable"]]

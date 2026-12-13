@@ -473,7 +473,8 @@ def summarise(rows: list[dict]) -> None:
         print(f"\nno Jupiter quote: {len(missing)} sells ({len({r['mint'] for r in missing})} tokens)")
 
 
-async def run(n_tokens: int, offset: int, out: Path, edges_only: bool = False) -> None:
+async def run(n_tokens: int, offset: int, out: Path, edges_only: bool = False,
+              mints_from: Path | None = None, no_edges: bool = False) -> None:
     rows: list[dict] = []
     edges: list[dict] = []
     async with (
@@ -482,7 +483,7 @@ async def run(n_tokens: int, offset: int, out: Path, edges_only: bool = False) -
         SolanaRPC(solana_rpc_url()) as rpc,
         JupiterClient() as jup,
     ):
-        for group, mint, px in await sample_edge_tokens(cg, EDGE_PER_GROUP):
+        for group, mint, px in ([] if no_edges else await sample_edge_tokens(cg, EDGE_PER_GROUP)):
             try:
                 e = await measure_edge(cg, jup, rpc, group, mint, px)
             except Exception as ex:  # noqa: BLE001
@@ -493,7 +494,11 @@ async def run(n_tokens: int, offset: int, out: Path, edges_only: bool = False) -
                   f"{' OVERSTATED' if e['overstated'] else ''}")
         if edges_only:
             n_tokens = 0
-        mints = [m for m in await sample_tokens(cg, n_tokens, offset) if m not in MAJORS] if n_tokens else []
+        if mints_from:  # the same tokens as an earlier run: an A/B of two model versions
+            saved = json.loads(mints_from.read_text())["rows"]
+            mints = [m for m in dict.fromkeys(r["mint"] for r in saved) if m not in MAJORS]
+        else:
+            mints = [m for m in await sample_tokens(cg, n_tokens, offset) if m not in MAJORS] if n_tokens else []
         print(f"sampled {len(mints)} tokens")
         for mint in (MAJORS if n_tokens else ()):
             try:
@@ -627,6 +632,8 @@ def main() -> None:
     ap.add_argument("--offset", type=int, default=0, help="skip the first N sampled tokens (holdout runs)")
     ap.add_argument("--out", type=Path)
     ap.add_argument("--edges-only", action="store_true", help="only the bonding-curve and dead-token group")
+    ap.add_argument("--mints-from", type=Path, metavar="RUN", help="measure the tokens of this earlier run (A/B)")
+    ap.add_argument("--no-edges", action="store_true", help="skip the bonding-curve and dead-token group")
     ap.add_argument("--round-trips", action="store_true", help="pre-trade round trips (buy + sell back) vs Jupiter")
     ap.add_argument("--merge-round-trips", type=Path, metavar="RT_RUN", help="with --publish: add this round-trip run")
     ap.add_argument("--merge-edges", type=Path, metavar="EDGE_RUN",
@@ -656,7 +663,8 @@ def main() -> None:
     if args.round_trips:
         asyncio.run(run_round_trips(args.tokens, args.offset, out))
         return
-    asyncio.run(run(0 if args.edges_only else args.tokens, args.offset, out, args.edges_only))
+    asyncio.run(run(0 if args.edges_only else args.tokens, args.offset, out, args.edges_only,
+                    args.mints_from, args.no_edges))
 
 
 if __name__ == "__main__":

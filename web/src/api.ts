@@ -170,6 +170,7 @@ export interface TradeCheckReport {
   token: TokenSummary;
   check: TradeCheck | null;
   jupiter: JupiterRoundTrip | null;
+  jupiter_only?: { on_bonding_curve: boolean; usd: number; buy_tokens: number | null; sell_usd: number | null; round_trip_pct: number | null } | null;
   pools: PoolView[];
   flags: Flag[];
   checks: Record<string, CheckStatus>;

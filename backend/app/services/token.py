@@ -14,7 +14,7 @@ from app.clients.coingecko import CoinGeckoClient, NotTracked
 from app.clients.jupiter import JupiterClient
 from app.clients.solana_rpc import SolanaRPC
 from app.core import confidence, risk
-from app.core.pools import QUOTE_MINTS
+from app.core.pools import EXCLUDED_DEXES, QUOTE_MINTS
 from app.core.exit_model import loss_pct, optimal_split
 from app.core.position import pool_views
 from app.core.trade import analyse_trade
@@ -22,6 +22,7 @@ from app.schemas import (
     Flag,
     JupiterCheck,
     JupiterRoundTrip,
+    JupiterOnly,
     range_position,
     ReportMeta,
     Resolved,
@@ -217,8 +218,22 @@ async def trade_check(
             solscan_url=SOLSCAN_TOKEN + mint, geckoterminal_url=GECKOTERMINAL_TOKEN + mint,
         ),
         check=check, jupiter=jupiter, pools=views, flags=ctx.flags, checks=ctx.risk.checks,
+        jupiter_only=await _jupiter_only(cg, jup, mint, usd, decimals) if check is None else None,
         meta=_meta(cg, jup, started, now),
     )
+
+
+async def _jupiter_only(cg: CoinGeckoClient, jup: JupiterClient, mint: str, usd: float, decimals: int) -> JupiterOnly:
+    """No pool we model: is the token still on a launchpad curve, and what does Jupiter say?"""
+    try:
+        listing = await cg.token_pools(mint)  # cached: load_context just fetched it
+    except Exception:  # noqa: BLE001 - the label is a nicety; the quote below still answers
+        listing = []
+    curve = any(p["relationships"]["dex"]["data"]["id"] in EXCLUDED_DEXES for p in listing)
+    tokens = await jup.buy_quote_tokens(mint, usd, decimals)
+    back = await jup.sell_quote_usd(mint, tokens, decimals) if tokens else None
+    return JupiterOnly(on_bonding_curve=curve, usd=usd, buy_tokens=tokens, sell_usd=back,
+                       round_trip_pct=loss_pct(usd, 1.0, back) if back else None)
 
 
 async def sell_quote(

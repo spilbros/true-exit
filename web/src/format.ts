@@ -17,8 +17,10 @@ export function cents(v: number): string {
 export function price(v: number | null): string {
   if (v == null) return "no price";
   if (v >= 1) return usd2.format(v);
-  // Small caps: keep 4 significant digits, e.g. $0.0002874
-  return "$" + v.toPrecision(4).replace(/0+$/, "").replace(/\.$/, "");
+  if (v <= 0) return "$0";
+  // Small caps: 4 significant digits in plain decimals, e.g. $0.0002874, never $1.9e-7
+  const digits = Math.min(20, Math.max(4, 3 - Math.floor(Math.log10(v))));
+  return "$" + v.toFixed(digits).replace(/0+$/, "").replace(/\.$/, "");
 }
 
 export function pct(v: number | null, digits = 1): string {
