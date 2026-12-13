@@ -16,8 +16,7 @@ from __future__ import annotations
 
 import math
 from bisect import bisect_right
-from dataclasses import dataclass, replace
-from functools import lru_cache
+from dataclasses import dataclass, field, replace
 
 
 @dataclass(frozen=True)
@@ -40,6 +39,8 @@ class Pool:
     # buyer. With bids, reserves above only carry the spot price and depth summary.
     bids: tuple[tuple[float, float], ...] = ()
     asks: tuple[tuple[float, float], ...] = ()
+    # Running totals over `bids` for bisection, built once with the book (see with_book).
+    book_index: tuple | None = field(default=None, compare=False, repr=False)
 
     @property
     def liquidity_usd(self) -> float:
@@ -106,29 +107,28 @@ def book_pool(address: str, dex: str, bids: list[tuple[float, float]], asks: lis
     bids = sorted(((p, q) for p, q in bids if p > 0 and q > 0), reverse=True)
     asks = sorted((p, t) for p, t in asks if p > 0 and t > 0)
     quote = sum(q for _, q in bids)
-    return Pool(address, dex, token_reserve=quote / spot_in_quote if spot_in_quote > 0 else 0.0,
-                quote_reserve=quote, quote_price_usd=quote_price_usd, fee=fee, concentrated=True,
-                quote_cap=quote, token_cap=sum(t for _, t in asks), tvl_usd=tvl_usd,
-                bids=tuple(bids), asks=tuple(asks))
+    return with_book(Pool(address, dex, token_reserve=quote / spot_in_quote if spot_in_quote > 0 else 0.0,
+                          quote_reserve=quote, quote_price_usd=quote_price_usd, fee=fee, concentrated=True,
+                          quote_cap=quote, token_cap=sum(t for _, t in asks), tvl_usd=tvl_usd,
+                          bids=tuple(bids), asks=tuple(asks)))
 
 
 def reprice(pool: Pool, price_in_quote: float) -> Pool:
     """A book pool with every level moved by the same factor, so its spot is `price_in_quote`."""
     spot = pool.quote_reserve / pool.token_reserve
     f = price_in_quote / spot
-    return replace(pool, token_reserve=pool.quote_reserve / price_in_quote,
-                   bids=tuple((p * f, q) for p, q in pool.bids), asks=tuple((p * f, t) for p, t in pool.asks))
+    return with_book(replace(pool, token_reserve=pool.quote_reserve / price_in_quote,
+                             bids=tuple((p * f, q) for p, q in pool.bids), asks=tuple((p * f, t) for p, t in pool.asks)))
 
 
 def scaled(pool: Pool, k: float) -> Pool:
     """Same prices, `k` times the depth."""
-    return replace(pool, token_reserve=pool.token_reserve * k, quote_reserve=pool.quote_reserve * k,
-                   quote_cap=pool.quote_cap * k, token_cap=pool.token_cap * k, tvl_usd=pool.tvl_usd * k,
-                   bids=tuple((p, q * k) for p, q in pool.bids), asks=tuple((p, t * k) for p, t in pool.asks))
+    return with_book(replace(pool, token_reserve=pool.token_reserve * k, quote_reserve=pool.quote_reserve * k,
+                             quote_cap=pool.quote_cap * k, token_cap=pool.token_cap * k, tvl_usd=pool.tvl_usd * k,
+                             bids=tuple((p, q * k) for p, q in pool.bids), asks=tuple((p, t * k) for p, t in pool.asks)))
 
 
-@lru_cache(maxsize=512)
-def _book_index(bids: tuple[tuple[float, float], ...]) -> tuple[list[float], list[float], list[float]]:
+def _index_of(bids: tuple[tuple[float, float], ...]) -> tuple[list[float], list[float], list[float]]:
     """Negated prices (ascending, for bisect) and running token and quote totals before each level."""
     neg, tok, quote = [], [0.0], [0.0]
     for p, q in bids:
@@ -138,13 +138,22 @@ def _book_index(bids: tuple[tuple[float, float], ...]) -> tuple[list[float], lis
     return neg, tok, quote
 
 
-def _book_output(bids: tuple[tuple[float, float], ...], tokens_in: float) -> float:
+def with_book(pool: Pool) -> Pool:
+    """The pool with its bid index built (every book pool goes through here)."""
+    return replace(pool, book_index=_index_of(pool.bids)) if pool.bids else pool
+
+
+def _book_index(pool: Pool) -> tuple[list[float], list[float], list[float]]:
+    return pool.book_index if pool.book_index is not None else _index_of(pool.bids)
+
+
+def _book_output(pool: Pool, tokens_in: float) -> float:
     """Quote paid for `tokens_in` (after fee) walking the bids from the best price down."""
-    _, tok, quote = _book_index(bids)
+    _, tok, quote = _book_index(pool)
     i = bisect_right(tok, tokens_in) - 1  # levels 0..i-1 are emptied
-    if i >= len(bids):
+    if i >= len(pool.bids):
         return quote[-1]  # past the last level the pool has nothing left to pay
-    return quote[i] + (tokens_in - tok[i]) * bids[i][0]
+    return quote[i] + (tokens_in - tok[i]) * pool.bids[i][0]
 
 
 def curve_steps(segments: list[tuple[float, float, float]], base_decimals: int,
@@ -182,7 +191,7 @@ def pool_output_usd(pool: Pool, amount: float) -> float:
     if amount <= 0:
         return 0.0
     if pool.bids:
-        return _book_output(pool.bids, amount * (1 - pool.fee)) * pool.quote_price_usd
+        return _book_output(pool, amount * (1 - pool.fee)) * pool.quote_price_usd
     effective = amount * (1 - pool.fee)
     quote_out = pool.quote_reserve * effective / (pool.token_reserve + effective)
     return min(quote_out, pool.quote_cap) * pool.quote_price_usd
@@ -202,7 +211,7 @@ def _amount_at_marginal(pool: Pool, marginal: float) -> float:
     level priced at or above it.
     """
     if pool.bids:
-        neg, tok, _ = _book_index(pool.bids)
+        neg, tok, _ = _book_index(pool)
         n = bisect_right(neg, -marginal / ((1 - pool.fee) * pool.quote_price_usd))  # levels priced >= that
         return tok[n] / (1 - pool.fee)
     x, y, g, p = pool.token_reserve, pool.quote_reserve, 1 - pool.fee, pool.quote_price_usd
@@ -297,7 +306,7 @@ def buy_side(pool: Pool, token_price_usd: float) -> Pool:
     """
     if pool.bids and not pool.asks:  # a book with nothing to sell a buyer
         return Pool(pool.address, pool.dex, 0.0, 0.0, token_price_usd, pool.fee, True)
-    return Pool(
+    return with_book(Pool(
         pool.address,
         pool.dex,
         token_reserve=pool.quote_reserve * pool.quote_price_usd,
@@ -311,4 +320,4 @@ def buy_side(pool: Pool, token_price_usd: float) -> Pool:
         # A buyer takes the asks: USD in at 1 / (price in USD) tokens per dollar.
         bids=tuple((1 / (p * pool.quote_price_usd), t) for p, t in pool.asks),
         asks=tuple((1 / (p * pool.quote_price_usd), q * pool.quote_price_usd) for p, q in pool.bids),
-    )
+    ))
