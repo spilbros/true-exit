@@ -109,6 +109,18 @@ CoinGecko is credited on every page that shows its data.
 - **Jupiter.** Live quotes from Jupiter, Solana's main swap router, are the reference every estimate is checked against. Tokens Jupiter refuses to trade are shown as blocked.
 - **Links you can check.** Wallets and tokens link to Solscan; swaps open on jup.ag, where you sign them yourself.
 
+## Security model
+
+TrueExit reads public chain data and quotes; it never moves money on its own.
+
+- **No keys, no custody.** Nothing in TrueExit asks for or stores a private key or seed phrase. *Use my wallet* only reads the connected address. Buy and sell blinks return an **unsigned** transaction; your wallet shows it, you sign it, your wallet sends it.
+- **The server re-checks before it builds a swap.** A buy reruns the pre-trade check at request time and is refused, with the reason, when the token has freeze authority, CoinGecko flags it as a honeypot, no pool can buy it back, or Jupiter finds no route back out. Buys are limited to $10–$100k, and the wallet's SOL balance must cover the buy plus fees.
+- **Stale quotes can't fill at a worse price than shown.** Every swap is a fresh Jupiter quote with 1% maximum slippage: if the price moves further before it lands, the swap reverts and only the network fee is spent.
+- **Inputs are checked.** Wallet and token addresses must be base58 public keys, signatures base58 signatures; program addresses are rejected; amounts are parsed strictly (no negatives, no absurd sizes).
+- **What we trust.** CoinGecko for pool lists and token facts (authorities, honeypot flag, holders), Solana RPC for pool and mint accounts, Jupiter for quotes and swap transactions. A compromised Jupiter API could return a bad transaction; your wallet's simulation and confirmation screen is the last check, so read it.
+- **Secrets.** The CoinGecko key and RPC URL live only in `.env` (git-ignored); commits are scanned with gitleaks. The public API (`/api/v1`) is rate-limited per client.
+- **Not advice.** Every figure is an estimate of today's pools, not a promise of a fill, and not a recommendation to buy or sell.
+
 ## Methodology
 
 1. List every pool of the token (CoinGecko), against SOL, USDC or any other priced token. Pump.fun bonding curves are skipped.

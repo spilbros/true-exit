@@ -195,6 +195,7 @@ function reportView(r: PortfolioReport): string {
       <p class="num text-figure font-medium text-ink" data-figure>${usd(r.receive_usd)}</p>
       <h1 class="max-w-md pb-2 text-2xl font-medium sm:text-3xl">is what you'd actually get for <span class="num">${usd(r.paper_usd)}</span> on paper.</h1>
     </div>
+    ${exitGap(r.paper_usd, r.receive_usd, r.loss_usd, r.loss_pct)}
     ${sourcesLine(r.meta.sources, ["balances", "market", "quote"])}
     ${r.paper_usd > CUSTODY_PAPER_USD ? `<p class="panel mt-5 max-w-2xl border-l-2 border-l-loss p-4 text-sm text-ink-2">This looks like an exchange or custody wallet. Its funds leave through the exchange, not through on-chain pools, so the figure above is a stress test (everything sold into Solana pools at once), not a real exit.</p>` : ""}
     <dl class="mt-10 grid border-b border-rule sm:grid-cols-2 sm:gap-x-8 lg:grid-cols-4">
@@ -382,13 +383,21 @@ function detail(h: Holding, r: PortfolioReport): string {
 function planFor(h: Holding, budget: number): string {
   const plans = h.exit?.plans ?? (h.exit?.plan ? [h.exit.plan] : []);
   const p = plans.find((x) => x.budget_pct === budget);
-  return p && h.exit ? planCard(p, h.mint, h.exit.price_usd) : "";
+  return p && h.exit ? planCard(p, h.mint, h.exit.price_usd, h.exit.paper_usd) : "";
 }
 
 const SLOW_EXIT_DAYS = 7;
 
+function planRow(label: string, note: string, get: number, lost: number, lossClass: string, title = ""): string {
+  return `<tr class="border-t border-rule align-top"${title ? ` title="${esc(title)}"` : ""}>
+    <td class="py-1.5"><span class="text-ink-2">${label}</span><span class="block text-xs text-muted">${note}</span></td>
+    <td class="num whitespace-nowrap py-1.5 text-right text-ink">${usd(get)}</td>
+    <td class="num whitespace-nowrap py-1.5 pl-3 text-right ${lossClass}">−${usd(lost)}</td>
+  </tr>`;
+}
+
 /** Selling in pieces that each stay within the budget, paced by the token's daily volume. */
-function planCard(p: ExitPlan, mint: string, price: number): string {
+function planCard(p: ExitPlan, mint: string, price: number, paper: number): string {
   const pace =
     p.days != null && p.daily_usd != null && p.volume_24h_usd != null
       ? ` At most <span class="num">${usd(p.daily_usd)}</span> a day (10% of its <span class="num">${usd(p.volume_24h_usd)}</span> traded in the last 24h): about <span class="num text-ink">${p.days} ${p.days === 1 ? "day" : "days"}</span>.`
@@ -402,12 +411,15 @@ function planCard(p: ExitPlan, mint: string, price: number): string {
     <h3 class="label">Exit plan at ≤${pct(p.budget_pct, 0)} per sell</h3>
     <p class="mt-2 text-sm text-ink-2"><span class="num text-ink">${p.sells}</span> sells of about <span class="num">${usd(p.chunk_usd)}</span>.${pace}</p>
     ${slow}
-    <dl class="mt-3 grid grid-cols-3 gap-3 text-sm">
-      <div><dt class="text-xs text-muted">Sell it all now</dt><dd class="num loss">−${usd(p.now_loss_usd)}</dd></div>
-      <div><dt class="text-xs text-muted" title="Traders buy back between your sells and the pools refill to today's depth">Plan, pools refill</dt><dd class="num text-ink">−${usd(p.loss_usd)}</dd></div>
-      <div><dt class="text-xs text-muted" title="Nobody trades between your sells: each piece sells into what the last one left. Pools here move only with trades, so the pieces add up to one big sell.">Plan, no refill</dt><dd class="num loss">−${usd(p.now_loss_usd)}</dd></div>
-    </dl>
-    <p class="mt-2 text-xs text-muted">If nobody trades between your sells, splitting saves nothing: the pieces add up to the same loss as selling at once. The plan only helps as fast as traders refill the pools, which isn't guaranteed, and the price can move meanwhile.</p>
+    <table class="mt-3 w-full text-sm">
+      <thead><tr class="text-left text-xs text-muted"><th class="pb-1 font-normal">Way out</th><th class="pb-1 text-right font-normal">You'd get</th><th class="pb-1 pl-3 text-right font-normal">Lost</th></tr></thead>
+      <tbody>
+        ${planRow("Sell it all now", "one swap · today's pools", paper - p.now_loss_usd, p.now_loss_usd, "loss")}
+        ${planRow(`In ${p.sells} pieces, no refill`, "nobody trades in between · saves nothing", paper - p.now_loss_usd, p.now_loss_usd, "loss", "Nobody trades between your sells: each piece sells into what the last one left. Pools here move only with trades, so the pieces add up to one big sell.")}
+        ${planRow(`In ${p.sells} pieces, pools refill`, `${p.days != null ? `~${p.days} ${p.days === 1 ? "day" : "days"}` : "no pace"} · <span class="warn">assumes</span> pools refill to today's depth`, p.receive_usd, p.loss_usd, sev(paper > 0 ? (p.loss_usd / paper) * 100 : 0), "Traders buy back between your sells and the pools refill to today's depth")}
+      </tbody>
+    </table>
+    <p class="mt-2 text-xs text-muted">Only the first two rows are today's pools. The third is a scenario, not a forecast: splitting helps only as fast as traders refill the pools, and the price can move while you wait.</p>
     <div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
       <a class="btn btn-ghost px-3 py-1.5 text-sm" href="/blink/sell/${esc(mint)}${budget}" data-nav title="Builds a swap for one piece, signed in your own wallet">Sell piece 1 (${usd(p.chunk_usd)})</a>
       <button type="button" class="link" data-plan-quote="${p.chunk_usd / price}">Check piece 1 on Jupiter</button>
@@ -415,6 +427,23 @@ function planCard(p: ExitPlan, mint: string, price: number): string {
     <p class="mt-2 text-sm" data-plan-quote-out aria-live="polite"></p>
     <p class="mt-2 text-xs text-muted">An estimate, not advice.</p>
   </div>`;
+}
+
+/** The exit gap: paper value as a full bar, what you'd get filled in, the loss as the empty red end. */
+function exitGap(paper: number, get: number, loss: number, lossPct: number): string {
+  if (!(paper > 0) || !(loss > 0)) return "";
+  const kept = Math.max(0, Math.min(100, (get / paper) * 100));
+  return `
+    <div class="mt-6 max-w-3xl" role="img" aria-label="Of ${usd(paper)} on paper you'd get ${usd(get)}; ${usd(loss)} is lost on the way out">
+      <div class="flex h-3 overflow-hidden rounded-full bg-paper-3">
+        <span class="gap-fill h-full bg-ink-2" style="width:${kept}%"></span>
+        <span class="gap-loss h-full flex-1 border-l-2 border-paper bg-loss"></span>
+      </div>
+      <div class="mt-2 flex flex-wrap justify-between gap-x-6 text-sm">
+        <span class="text-muted">You'd get <span class="num text-ink">${usd(get)}</span> · ${pct(kept)} of paper</span>
+        <span class="text-muted">Exit gap <span class="num loss">−${usd(loss)}</span> · ${pct(lossPct)} lost on the way out</span>
+      </div>
+    </div>`;
 }
 
 function sliderReadout(frac: number, amount: number, symbol: string, paper: number, get: number, loss: number): string {

@@ -225,6 +225,17 @@
   .reveal {
     animation: rise 500ms var(--ease-out) both;
   }
+
+  /* The exit gap opens: the bar starts at full paper value and shrinks to what you'd get. */
+  .gap-fill {
+    animation: gap-open 1100ms var(--ease-out) 350ms both;
+  }
+}
+
+@keyframes gap-open {
+  from {
+    width: 100%;
+  }
 }
 
 @keyframes pulse {
@@ -241,6 +252,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .reveal,
+  .gap-fill,
   .skeleton {
     animation: none;
   }
