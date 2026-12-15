@@ -74,6 +74,8 @@ async def refresh_examples_forever(hours: float) -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    if not _key_configured():
+        log.warning(MISSING_KEY_DETAIL)
     state["cache"] = TTLCache(data_dir() / "cache.sqlite")
     state["stats"] = Stats(data_dir() / "stats.sqlite")
     state["live"] = LiveAccuracy(data_dir() / "stats.sqlite")
@@ -89,12 +91,35 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title="TrueExit API", version="0.1.0", lifespan=lifespan)
 
+# Routes that answer from local files, so they work before an API key is set.
+NO_KEY_ROUTES = ("/api/health", "/api/stats", "/api/examples", "/api/accuracy", "/api/actions.json")
+MISSING_KEY_DETAIL = (
+    "COINGECKO_API_KEY is not set. Put your key in .env and restart with: docker compose up -d"
+)
+
+
+def _key_configured() -> bool:
+    try:
+        coingecko_api_key()
+    except RuntimeError:
+        return False
+    return True
+
+
+@app.middleware("http")
+async def require_api_key(request: Request, call_next):
+    """A clear 503 instead of a stack trace when the stack was started without a CoinGecko key."""
+    path = request.url.path
+    if path.startswith("/api/") and not path.startswith(NO_KEY_ROUTES) and not _key_configured():
+        return JSONResponse({"detail": MISSING_KEY_DETAIL}, status_code=503)
+    return await call_next(request)
+
 
 @app.get("/api/health")
 def health() -> dict:
     return {
         "status": "ok",
-        "coingecko_key_configured": bool(os.environ.get("COINGECKO_API_KEY")),
+        "coingecko_key_configured": _key_configured(),
     }
 
 
