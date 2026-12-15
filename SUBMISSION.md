@@ -6,7 +6,7 @@ Texts for the form, kept in sync with README. Fields marked TODO are filled on 1
 https://trueexit.bucovskij.xyz
 
 ## Tweet link
-TODO (paste the post URL after publishing)
+https://x.com/spilbros/status/2132856601476288632
 
 Thread draft (numbers from the live page on 15 Dec, wallet 46pEMb…; each post under 280 characters, links count as 23). Attach the 34 s clip to the first post:
 
