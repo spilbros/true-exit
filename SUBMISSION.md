@@ -6,21 +6,31 @@ Texts for the form, kept in sync with README. Fields marked TODO are filled on 1
 https://trueexit.bucovskij.xyz
 
 ## Tweet link
-TODO
+TODO (paste the post URL after publishing)
 
-Draft (numbers from 13 Dec; refresh from the live page before posting; attach the 20–30 s clip from VIDEO.md). Check the sponsors' exact X handles on the listing page before tagging:
+Thread draft (numbers from the live page on 15 Dec, wallet 46pEMb…; each post under 280 characters, links count as 23). Attach the 34 s clip to the first post:
 
-> This Solana wallet shows $34,744.
-> Sell everything today and you'd walk away with $25,096.
+1/
+> This Solana wallet shows $72,941.
+> Sell everything today and you get $58,578.
 >
-> The price on screen isn't what you get. So I built TrueExit:
-> paste a wallet, see what every position would actually pay out, the most you can sell for under 3%, and what your last 30 days of swaps already cost you over market.
->
-> Every number is checked against a live Jupiter quote, and the accuracy is public: 98% of quotes inside our range.
->
-> Built on CoinGecko's onchain API + Solana (live pool accounts, blinks) for the CoinGecko x Superteam hackathon.
+> The price on screen isn't what you get. TrueExit: paste a wallet, see what every position would really pay out.
 >
 > https://trueexit.bucovskij.xyz
+>
+> Built for the @coingecko x @SuperteamEarn hackathon
+
+2/
+> Per token: what 25/50/100% would pay out, the most you can sell for under 3% loss, and an exit plan in chunks.
+>
+> Before you buy: the round-trip cost and the largest size you can still get out of. Works as a Solana blink too.
+
+3/
+> Every number is checked against a live Jupiter quote, and the accuracy is public: 98% of sells inside our range, median error 0.03%.
+>
+> How it works: https://trueexit.bucovskij.xyz/methodology
+> Demo (2.5 min): https://youtu.be/t6fnhmEAlfA
+> Code: https://github.com/spilbros/true-exit
 
 ## Public GitHub repository *
 https://github.com/spilbros/true-exit
@@ -58,7 +68,7 @@ One async client with a SQLite TTL cache and a per-request call counter; every r
 - Jupiter quotes are the yardstick for every estimate; Solscan links for every wallet, token and transaction.
 
 ## Team members' X handles *
-TODO
+@spilbros (https://x.com/spilbros)
 
 ## Feedback on building with CoinGecko API
 What worked well:
